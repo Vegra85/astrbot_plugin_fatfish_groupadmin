@@ -49,7 +49,7 @@ from .core.state import MODE_NAME, RANK, UNKNOWN_BAN_SEC, GroupStore
 from .core.when import clamp_span, hhmm, parse_span, resolve_tz, span_text
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_groupadmin"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 TAG = "[群管说了算]"
 AIGUARD = "astrbot_plugin_fatfish_aiguard"
 WAIT_PRIORITY = 2000000

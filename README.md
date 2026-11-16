@@ -1,6 +1,6 @@
 # 鱼力max · 群管说了算
 
-> **鱼力max 系列（鱼有分寸）**：[活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) · [认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) · [看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) · [法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) · [群管说了算](https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin) —— 每个都能单独用，一起装自动让路。作者 Vegra85；跟市场上其他叫「大肥鱼」的插件无关。
+> **鱼力max 系列 · 九颗鱼珠（鱼有分寸）**：会聊 [活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) · [掉线补回](https://github.com/Vegra85/astrbot_plugin_fatfish_catchup) ｜ 会看 [看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) · [表情包懂你](https://github.com/Vegra85/astrbot_plugin_fatfish_sticker) · [认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) ｜ 会记 [说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise) · [记忆卫生](https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg) ｜ 守规矩 [法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) · **群管说了算** —— 每个都能单独用，一起装自动让路；集齐九颗召唤神鱼。作者 Vegra85；跟市场上其他叫「大肥鱼」的插件无关。
 
 > **0.1.1 试用版**：功能都做齐了、测试都过了，但还没在真群里长期跑过。用着觉得哪里不对，请看文末「反馈」告诉我。
 
@@ -12,12 +12,13 @@
 
 | | |
 |---|---|
-| [🚀 30 秒装好](#-30-秒装好) | [📣 群里说什么](#-群里说什么) |
-| [🧩 和哪些插件能一起装](#-和哪些插件能一起装) | [❓ 常见问题](#-常见问题) |
-| [🧠 工作原理](#-工作原理) | [🔧 全部配置](#-全部配置) |
-| [🚧 已知限制](#-已知限制) | [🧪 测试](#-测试) |
-| [💬 反馈](#-反馈) | [🐟 鱼力max 全家福](#-鱼力max-全家福) |
+| [🚀 30 秒装好](#install) | [📣 群里说什么](#group-say) |
+| [🧩 和哪些插件能一起装](#coexist) | [❓ 常见问题](#faq) |
+| [🧠 工作原理](#how) | [🔧 全部配置](#config) |
+| [🚧 已知限制](#limits) | [🧪 测试](#tests) |
+| [💬 反馈](#feedback) | [🐟 鱼力max 全家福](#family) |
 
+<a id="install"></a>
 ## 🚀 30 秒装好
 
 > [!IMPORTANT]
@@ -33,6 +34,7 @@
    - AstrBot 面板 → 插件 → 群管说了算 → 打开页面：各个群的状态，能一键解除
    - 日志里搜 `[群管说了算]`
 
+<a id="group-say"></a>
 ## 📣 群里说什么
 
 | 谁 | @ 它或叫它名字，说… | 结果 |
@@ -89,6 +91,7 @@
 
 它怎么回「安静点」这一句，由模型自己说 —— 插件只把事实告诉它：谁、让你怎样、到几点。想让群里有个明确的回执，打开「改了状态时发一句系统提示」（默认关）。
 
+<a id="coexist"></a>
 ## 🧩 和哪些插件能一起装
 
 > [!TIP]
@@ -103,6 +106,7 @@
 | AstrBot 自带的主动回复 | 安静 / 静音 / 别接我的话 时拦得住（它也走模型请求）。 |
 | 机器人管群的群管插件 | 不冲突：它们管群友，本插件管机器人自己。 |
 
+<a id="faq"></a>
 ## ❓ 常见问题
 
 1. **群友说「安静点」怎么不管用？** 只认群主、群管理员、AstrBot 管理员（看 QQ 给的身份）。嘴上说「我是管理」不算。模型那一轮会知道「他说的不算，状态没变」。
@@ -114,6 +118,7 @@
 7. **说了「取消安静」，它回了句「好，我安静」？** 这是 0.1.0 的毛病（把「取消安静」里的「安静」当成了命令），0.1.1 修了，更新插件。还遇到叫不回来的说法：先发 `/说了算 解除`，再到文末「反馈」把那句话告诉我。
 8. **私聊发 `/说了算` 看到的是什么？** AstrBot 管理员看到各个群的状态；别人只看到自己在哪些群说过「别接我的话」（看不到群号列表、看不到别人）。
 
+<a id="how"></a>
 ## 🧠 工作原理
 
 - **认话**（规则，不花钱）：群管的话要冲着它说（@ 它 / 引用它 / 叫它名字），说法有安静、静音、恢复三组；先认恢复（否定 / 取消 + 安静类的词、可以 + 说话类的词，见上面「怎么让它恢复说话」），把认到的挖掉以后再在剩下的字里找安静 / 静音，所以「取消安静」「不用再闭嘴了」里的「安静」「闭嘴」不会被当成命令；「静音」「禁言」只认命令的说法（「静音」「你静音吧」「禁言一小时」），「我手机静音了」不算。挡掉的反例：「你们安静点」（没点名）、「我先安静会儿」「我手机静音了」（说的是他自己）、「让他们安静点」「帮我禁言他」「刚才有人被禁言了」（说的是别人）、「他刚说让你闭嘴」「让你闭嘴的是群主」（转述）、「不是让你闭嘴」、「别说了笑死我了」「安静点哈哈哈」（玩笑）、「好安静啊」「安静的夜晚」（是描述）、问句（「安静点？」「谁把小王禁言了？」「为什么要我闭嘴」，拿不准）。「别吵我」「别跟我说话」算他管自己，不让整个群安静。
@@ -127,6 +132,7 @@
   - `group_state(group_id, platform_id="")` → `{"mode": "quiet" / "mute" / None, "until": 到几点, "banned": 禁言着没有}`
   - `may_speak(group_id, user_id="", addressed=False, platform_id="", admin=False)` → `(能不能说, 为什么)`
 
+<a id="config"></a>
 ## 🔧 全部配置
 
 | 配置 | 默认 | 说明 |
@@ -141,6 +147,7 @@
 | 拿不准时问哪个模型 | 空 | 空 = 这个群当前的对话模型 |
 | 改了状态时发一句系统提示 | 关 | 插件自己发「（系统提示）本群进入「安静」，到 14:32……」 |
 
+<a id="limits"></a>
 ## 🚧 已知限制
 
 - 认的是常见的中文说法（按结构认 + 反例），不是所有说法都认得；问句、反话、又让安静又让恢复的，默认不改（可开模型判断）。认不出时状态原样；`/说了算 解除` 不靠认话，最稳。
@@ -154,6 +161,7 @@
 - 全员禁言要知道它在群里的身份：查不到就当它是普通群员（会停发，等解除 / 有普通群友说话 / 24 小时）。
 - 只支持 QQ（aiocqhttp / NapCat），AstrBot ≥ 4.29。状态存在 `data/plugin_data/astrbot_plugin_fatfish_groupadmin/state.json`。
 
+<a id="tests"></a>
 ## 🧪 测试
 
 ```
@@ -171,20 +179,30 @@ python tests/e2e_astrbot.py       # 真 AstrBot（4.29.4）+ 假 QQ + 假模型�
 
 单测不用装 AstrBot；端到端要装了 astrbot 的 Python（aiohttp、pyjwt、websockets 装 astrbot 时都会带上）。只在临时文件夹里跑，不连外网，端口随机。
 
+<a id="feedback"></a>
 ## 💬 反馈
 
 - 遇到问题、有想法：GitHub 提 issue → https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin/issues
 - 或者来 QQ 群 743856783（鱼力max部署交流群）直接说
 - 报问题时带上：AstrBot 版本、插件版本（WebUI 的插件列表里能看到）、大概几点出的事、日志里相关的那几行（发之前把 QQ 号和 key 抹掉）
 
+<a id="family"></a>
 ## 🐟 鱼力max 全家福
 
-| 插件 | 装它如果你… | 解决什么 |
-|---|---|---|
-| [鱼力max · 活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) | 嫌机器人一条一条机械地回、人人说话都接、花钱太快 | 连发攒一攒再回、没 @ 也会接话、该闭嘴时闭嘴、花多了少说 |
-| [鱼力max · 认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) | 群里还有别人家的机器人，两条鱼互聊个没完 | 不用填名单，自己认出别家 AI、刹住对聊 |
-| [鱼力max · 看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) | 群友发梗图它看不懂、认不出图里是它自己 | 回话前先看懂字、画面、梗，谐音梗也查 |
-| [鱼力max · 法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) | 机器人一句气话就拉黑人、被人一说就乱认错 | 先核对再认错、只有红线才立案、判了才冷却，能申诉 |
-| [鱼力max · 群管说了算](https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin) | 群主让它安静它照样插嘴、群友说别理我它还接 | 群主 / 管理员一句话让它安静或静音、到点恢复；群友「别接我的话」只对他；被禁言时不发 |
+九个插件就是九颗「鱼珠」：每颗单独装都能用，一起装会自动让路、不打架。
+
+**集齐九颗，召唤神鱼** —— 一条会接话、看得懂梗、记得住事、守得住规矩，还知道什么时候该闭嘴的鱼。（神鱼不负责实现愿望，只负责不刷屏。）
+
+| 鱼珠 | 插件 | 装它如果你… | 解决什么 |
+|---|---|---|---|
+| ① 会聊 | [鱼力max · 活人感](https://github.com/Vegra85/astrbot_plugin_fatfish_alive) | 嫌机器人一条一条机械地回、人人说话都接、花钱太快 | 连发攒一攒再回、没 @ 也会接话、该闭嘴时闭嘴、花多了少说 |
+| ② 会聊 | [鱼力max · 掉线补回](https://github.com/Vegra85/astrbot_plugin_fatfish_catchup) | 重启、掉线、模型出错时，找它的话石沉大海 | 恢复后自己翻记录，把冲它说的、没回的按对话补回一次 |
+| ③ 会看 | [鱼力max · 看图懂梗](https://github.com/Vegra85/astrbot_plugin_fatfish_seememe) | 群友发梗图它看不懂、认不出图里是它自己 | 回话前先看懂字、画面、梗，谐音梗也查 |
+| ④ 会看 | [鱼力max · 表情包懂你](https://github.com/Vegra85/astrbot_plugin_fatfish_sticker) | 表情包插件只会按分类随机发，发得牛头不对马嘴 | 从群友怎么用学意思，回话时挑对的那张，不刷屏 |
+| ⑤ 会看 | [鱼力max · 认 AI](https://github.com/Vegra85/astrbot_plugin_fatfish_aiguard) | 群里还有别人家的机器人，两条鱼互聊个没完 | 不用填名单，自己认出别家 AI、刹住对聊 |
+| ⑥ 会记 | [鱼力max · 说到做到](https://github.com/Vegra85/astrbot_plugin_fatfish_promise) | 机器人嘴上答应「明天提醒你」「我去睡了」，转头就忘、接着冒泡 | 答应的事到点用它自己的口吻去做，说去睡就真不冒泡 |
+| ⑦ 会记 | [鱼力max · 记忆卫生](https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg) | 记忆插件什么都往里塞，揣测当事实、「明天」过几天还是明天 | 只记事实、日期落地、新说法取代旧的、会淡会忘，用户自己能看能删 |
+| ⑧ 守规矩 | [鱼力max · 法庭](https://github.com/Vegra85/astrbot_plugin_fatfish_court) | 机器人一句气话就拉黑人、被人一说就乱认错 | 先核对再认错、只有红线才立案、判了才冷却，能申诉 |
+| ⑨ 守规矩 | [鱼力max · 群管说了算](https://github.com/Vegra85/astrbot_plugin_fatfish_groupadmin)（就是这颗） | 群主喊它安静它不听，群友嫌它烦也没办法 | 群主 / 管理员说安静就安静，群友「别接我的话」只对他，被禁言就不发 |
 
 觉得有用请点个 Star，市场里点个「喜欢」—— 这两样决定新用户能不能看到它。
