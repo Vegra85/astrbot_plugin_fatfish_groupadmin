@@ -191,8 +191,16 @@ for t, now, want_dt, why in [
           datetime.fromtimestamp(now + sec, TZ) if sec else None)
 check(when.resolve_tz("").utcoffset(None) == timedelta(hours=8), "没配时区 → 北京时间（不是服务器的时区）")
 check(when.resolve_tz("Not/AZone").utcoffset(None) == timedelta(hours=8), "时区名写错 → 北京时间")
-check(datetime.fromtimestamp(T0_UTC, when.resolve_tz("UTC")).hour == 6 and datetime.fromtimestamp(T0_UTC, when.resolve_tz("Asia/Shanghai")).hour == 14,
-      "配了时区就按它算（UTC / Asia/Shanghai）")
+try:  # 要 IANA 时区数据（Windows 上的 Python 不带，要装 tzdata）：没有就写「没测」跳过，不算没过（统一做法五.2）
+    import zoneinfo as _zi
+    _has_tz = bool(_zi.available_timezones())
+except Exception:  # noqa: BLE001
+    _has_tz = False
+if _has_tz:
+    check(datetime.fromtimestamp(T0_UTC, when.resolve_tz("UTC")).hour == 6 and datetime.fromtimestamp(T0_UTC, when.resolve_tz("Asia/Shanghai")).hour == 14,
+          "配了时区就按它算（UTC / Asia/Shanghai）")
+else:
+    print("  [没测] 没装 tzdata：配了时区就按它算（UTC / Asia/Shanghai）")
 check(when.hhmm(at(20), at(14), TZ) == "20:00" and when.hhmm(at(8) + 86400, at(14), TZ) == "明天 08:00", "显示时间：今天的只写几点，明天的带「明天」")
 check(when.span_text(18 * 60) == "18 分钟" and when.span_text(7500) == "2 小时 5 分钟", "显示时长：18 分钟 / 2 小时 5 分钟", when.span_text(7500))
 

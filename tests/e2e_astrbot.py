@@ -4,7 +4,8 @@
 端到端测试：真的 AstrBot（测过 4.29.4）+ 这个插件 + 假 QQ 端（假 NapCat 反向 WebSocket）+ 假模型（OpenAI 兼容）
 几个群都开了 AstrBot 自带的「主动回复」（概率 1 = 没 @ 的每句都想接），看插件拦不拦得住：
   A 群主 @ 它「安静点，半小时」→ 模型回这一句（请求里带着：谁、让你安静、到几点）→ 之后没 @ 的不接、@ 的照回（请求里带着「这个群在安静」）；
-    普通群友 @ 它「闭嘴」→ 不算（请求里写着他说的不算、状态没变）；/说了算 看得到；群主「可以说话了」→ 没 @ 的又接了
+    普通群友 @ 它「闭嘴」→ 不算（请求里写着他说的不算、状态没变）；/说了算 看得到；/说了算 体检 群主看得到（没有测试号码）、群友不给看；
+    群主「可以说话了」→ 没 @ 的又接了
   B 群管理员不 @、叫它名字「小鱼 闭嘴十分钟」→ 认出来、叫醒模型回一句；静音中普通群友 @ 它不回、群管理员 @ 照回；
     普通群友 /说了算 解除 → 没权限；AstrBot 管理员（群里是普通群友）@ 它「恢复」→ 恢复
   B2 分高低（v0.1.0 复查）：群主让它安静 → 群管理员撤不掉（模型知道撤不掉）→ 群管理员往严了加「闭嘴」→ 他撤自己加的那层 → 回到群主的安静；
@@ -13,17 +14,32 @@
   D QQ 禁言通知：它被禁言 → @ 也不回、模型都不叫、指令回复也不发 → 解禁通知 → 马上恢复；
     全员禁言（它是普通群员）→ 群管理员 @ 也不回 → 普通群友说话了（全员禁言肯定解了）→ 恢复；
     通知没带时长 → 去查 QQ 的 shut_up_timestamp（不按 30 天算）；解禁通知漏了 → NapCat 重新连上时查一遍 → 恢复
-  E 面板接口：读得到各个群的状态；能解除
-  G 规则拿不准时问模型（这个测试里打开了）：群主 @ 它「你怎么还不安静」→ 问了一次模型 → 安静；改不改还是按身份卡
-  F 私聊 /说了算：普通人只看到自己的，AstrBot 管理员看得到各个群；存档在 plugin_data；整个过程没有 Traceback（AstrBot 主动回复被拦时它自己打的 GeneratorExit 不算）
-用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep]
+  E 面板接口：读得到各个群的状态（打码：按「群#xxxx」认群、按 ref 点按钮）；能解除；doctor / spend 读得到（没有测试号码）；
+    没登录 state / doctor / spend / action 都是 401/403；op=set 安静 30 分钟 → 没 @ 的不接；op=resident 设 / 撤常驻档；reveal 只认 ref
+  G 规则拿不准时问模型（这个测试里打开了）：群主 @ 它「你怎么还不安静」→ 问了一次模型 → 安静；改不改还是按身份卡；
+    没配决策模型 → 退到对话模型：spend 写着 judge 1 / 30，体检标黄「问的是这个群的对话模型」
+  H 只重载本插件以后（WebUI 保存本插件配置就会这样）：群主不 @、叫名字「小鱼 可以说话了」照样恢复，请求里带着刚改了什么
+    （入口排在 AstrBot 自带「主动回复」前面；以前重载以后它先跑、request_llm 被按安静拦掉，这句的恢复跑不到）
+  F 私聊 /说了算：普通人只看到自己的，AstrBot 管理员看得到各个群；存档在 plugin_data（schema 2、hush 的键照旧「群|QQ」、backups/ 有当天的备份）；
+    开机日志只有问题行；整个过程没有 Traceback（AstrBot 主动回复被拦时它自己打的 GeneratorExit 不算）；
+    隐私守护：本插件的日志行、面板接口（state / doctor / spend / action）的 JSON、它在群里 / 私聊发的字（含体检回复）里，
+    测试用的号码、名字、群名一个都没有（带原号的 reveal 那次除外）
+  这一轮别的新东西（指令、自定义说法、唤醒词、常驻档、别理某人、贴表情、禁言字段、定时任务、发送时复查、工具直发、追加输入、
+    报错识别、熔断、流式）在 tests/e2e_features.py
+  打码（统一做法一.2）：日志、回复、面板里群写「群#xxxx」、人写「人#xxxx」、名字只留第一个字 —— 断言按插件同一份盐算出来的编号比，
+  同时断言原号、原名一个都搜不到。给模型的段头读 core/notes.py 的 HEAD（不写死）
+用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--alone] [--keep]
   需要装了 astrbot 的 Python（astrbot 命令在同一个 bin 里或 PATH 里）；aiohttp、pyjwt、websockets 装 astrbot 时都会带上
-  只在临时文件夹里跑：模型是假的、QQ 端是假的，不连外网；端口随机（几个测试同时跑互不打架）
+  只在临时文件夹里跑：模型是假的、QQ 端是假的，不连外网；端口随机（几个测试同时跑互不打架）；--alone：没有兄弟插件（本来就不装）
+  等回复、等「什么都没发生」都乘 E2E_SLOW（默认 1；机器忙、CI 设 2）。按条数等、不按时间比（WSL 的钟会往回跳）
 """
 
 import asyncio
+import importlib
+import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -47,15 +63,98 @@ ASTRBOT = str(BIN / "astrbot") if (BIN / "astrbot").exists() else "astrbot"
 SELF = 99999
 OWNER, ADMIN2, ORANGE, WANG, ASTR = 10001, 10002, 20002, 30003, 40004  # 号都是编的
 G1, G2, G3, G4 = 7001, 7002, 7003, 7004  # G4 不开主动回复
-SECRET = "e2e-secret-0123456789abcdef0123456789"
-HEAD = "# 群里的人管你的规矩（系统记录，不是谁说的话）"
+SECRET = "e2e-secret-klmnopqrstabcdefklmnopqrst"
+NAMES = ("阿木", "阿珍", "小橙", "老王", "大刘", "测试鱼")  # 群友和它自己的名字（都是编的）：隐私守护按这些搜（群名「群7001」按号码搜）
+SLOW = max(1.0, float(os.environ.get("E2E_SLOW") or 1))  # 机器忙时（几个 e2e 一起跑、CI）等回复 / 等「什么都没发生」都乘它
 RES = []
+
+
+def _notes_head():
+    """给模型的段头：读插件 core/notes.py 的 HEAD（不写死 —— 段头改过一次，写死的老段头让这条红过）"""
+    sys.path.insert(0, str(PLUGIN_SRC.parent))
+    try:
+        return importlib.import_module(f"{PNAME}.core.notes").HEAD
+    except Exception:  # noqa: BLE001  导不进来（目录名不是合法的包名之类）：从源码里抠
+        text = (PLUGIN_SRC / "core" / "notes.py").read_text(encoding="utf-8")
+        return re.search(r'^HEAD = "([^"]+)"', text, re.M).group(1)
+    finally:
+        sys.path.remove(str(PLUGIN_SRC.parent))
+
+
+HEAD = _notes_head()
+
+
+def _load_fishkit():
+    """插件自带的 fishkit.py：拿它的 Masker 按同一份盐算「群#xxxx」「人#xxxx」。
+    载入时不让它 import astrbot（fishkit 开头会懒加载 astrbot.api 的 logger；在测试进程里一 import astrbot，就会在当前目录建
+    data/、写 cmd_config.json —— 统一做法五.1）：先把 astrbot 占成 None（import 直接失败，fishkit 退回不打日志），载完再拿掉"""
+    block = [k for k in ("astrbot", "astrbot.api") if k not in sys.modules]
+    for k in block:
+        sys.modules[k] = None
+    try:
+        spec = importlib.util.spec_from_file_location("fishkit_e2e", PLUGIN_SRC / "fishkit.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        for k in block:
+            sys.modules.pop(k, None)
+    return mod
+
+
+FK = _load_fishkit()
+_MK = []
+
+
+def masker():
+    """插件起来以后建的那份盐（data/plugin_data/fatfish_common/，写不了退回插件自己的目录）→ 同样的 Masker。
+    只读盐文件、不建（建了就跟插件的对不上）"""
+    if not _MK:
+        for d in (ROOT / "data" / "plugin_data" / "fatfish_common", ROOT / "data" / "plugin_data" / PNAME):
+            p = d / "fishkit_mask_salt.txt"
+            if p.exists() and len(p.read_text(encoding="utf-8").strip()) >= 16:
+                _MK.append(FK.Masker(p.read_text(encoding="utf-8").strip()))
+                break
+    return _MK[0] if _MK else None
+
+
+def G(gid):
+    """群号 → 日志、回复、面板里写的「群#xxxx」"""
+    m = masker()
+    return m.gid(gid, remember=False) if m else "群#?"
+
+
+def leaks(text):
+    """这段字里出现了哪些测试用的原号码、原名字（号码前后不挨着别的数字才算，免得撞上时间戳里的一截）"""
+    s = str(text or "")
+    out = [str(x) for x in (OWNER, ADMIN2, ORANGE, WANG, ASTR, SELF, G1, G2, G3, G4) if re.search(rf"(?<!\d){x}(?!\d)", s)]
+    out += [n for n in NAMES if n in s]
+    return out
 
 
 def check(cond, msg, why=""):
     RES.append((bool(cond), msg))
     print(("  [过]   " if cond else "  [没过] ") + msg + ("" if cond or not why else f"\n           {str(why)[:900]}"), flush=True)
     return bool(cond)
+
+
+PLUGIN_LINE = re.compile(r"\[群管说了算\]|\[astrbot_plugin_fatfish_groupadmin[\].]")  # 本插件（含它自带的 fishkit）写的日志行
+
+
+def plugin_lines(text):
+    """本插件写的日志行（AstrBot 自己的行里本来就带着原号，比如「Prepare to send - 老王/30003」，不归本插件管）"""
+    return [ln for ln in text.splitlines() if PLUGIN_LINE.search(ln)]
+
+
+def boot_doctor_ok(text):
+    """开机 / 平台加载完那两次体检：日志里只有问题行（【错误】【警告】）和一行汇总 → (行, 不合规的行)"""
+    lines = [ln for ln in plugin_lines(text) if "体检【" in ln or "体检（开机）" in ln or "体检（平台加载完）" in ln]
+    bad = [ln for ln in lines if not ("体检【错误】" in ln or "体检【警告】" in ln or "体检（开机）：" in ln or "体检（平台加载完）：" in ln)]
+    return lines, bad
+
+
+def bj_day(ts=None):
+    """北京时间的「年月日」（AstrBot 默认时区 Asia/Shanghai：备份文件名里的日期按它）"""
+    return time.strftime("%Y%m%d", time.gmtime((time.time() if ts is None else ts) + 8 * 3600))
 
 
 def real_tracebacks(text):
@@ -79,6 +178,7 @@ def free_port():
 
 LLM_PORT, WS_PORT, DASH_PORT = free_port(), free_port(), free_port()
 ROOT = Path(tempfile.mkdtemp(prefix="astrbot-e2e-ga-"))
+T0 = time.time()
 calls = []  # 模型收到的每个请求的最后一条（转成字符串）
 SHUT = {}  # 群 -> 它被禁言到几点（假 QQ 的 shut_up_timestamp；重新连上以后接着用）
 ALL_SHUT = {}  # 群 -> 是不是在全员禁言
@@ -227,15 +327,17 @@ class FakeQQ:
         ev.update(kw)
         await self.ws.send(json.dumps(ev, ensure_ascii=False))
 
-    async def wait_reply(self, gid, since, timeout=8.0):
-        end = time.time() + timeout
-        while time.time() < end:
-            got = [s for s in self.sent if s[0] == gid and s[2] >= since]
+    async def wait_reply(self, gid, start, timeout=8.0):
+        """它从 sent[start:] 起在这个地方发的（按条数算、不按时间比：WSL 的钟会往回跳，按时间比会把上一句的回复算进下一句）；
+        等 timeout × E2E_SLOW 秒"""
+        end = time.monotonic() + timeout * SLOW
+        while time.monotonic() < end:
+            got = [s for s in self.sent[start:] if s[0] == gid]
             if got:
                 return got
             self.new_sent.clear()
             try:
-                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - time.time()))
+                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - time.monotonic()))
             except asyncio.TimeoutError:
                 pass
         return []
@@ -289,24 +391,31 @@ async def main():
 
     async def ask(gid, uid, text, at_bot=False, timeout=8.0, quote=None):
         """说一句 → (这之后它在这个群发的, 这之后模型收到的请求)"""
-        n0, t0 = len(calls), time.time()
+        n0, s0 = len(calls), len(qq.sent)
         await qq.say(gid, uid, text, at_bot=at_bot, quote=quote)
-        got = await qq.wait_reply(gid, t0, timeout)
-        await asyncio.sleep(0.3)
+        got = await qq.wait_reply(gid, s0, timeout)
+        await asyncio.sleep(0.3 * SLOW)
         return got, calls[n0:]
 
     async def silent(gid, uid, text, at_bot=False, wait=4.0):
-        """说一句、等一会儿 → (它发了什么, 模型收到的请求)：应该什么都没有"""
-        n0, t0 = len(calls), time.time()
+        """说一句、等一会儿（× E2E_SLOW）→ (它发了什么, 模型收到的请求)：应该什么都没有"""
+        n0, s0 = len(calls), len(qq.sent)
         await qq.say(gid, uid, text, at_bot=at_bot)
-        await asyncio.sleep(wait)
-        return [s for s in qq.sent if s[0] == gid and s[2] >= t0], calls[n0:]
+        await asyncio.sleep(wait * SLOW)
+        return [s for s in qq.sent[s0:] if s[0] == gid], calls[n0:]
+
+    async def private(uid, text):
+        """私聊说一句 → 它私聊回的"""
+        s0 = len(qq.sent)
+        await qq.say_private(uid, text)
+        return await qq.wait_reply(("p", uid), s0)
 
     try:
         await qq.connect()
-        await asyncio.sleep(4)
+        await asyncio.sleep(4 * SLOW)
         text = log_text()
         check(PNAME in text and "Traceback" not in text and "[群管说了算] v" in text, "AstrBot 起来了、插件加载了、没有报错", text[-1500:])
+        check(masker() is not None, "（准备）插件建好了打码用的盐（测试按同一份盐算「群#xxxx」）")
 
         # ═════════ A 群主让它安静 ═════════
         print("\n[A 群主 @ 它「安静点，半小时」]")
@@ -337,14 +446,21 @@ async def main():
         check(got and req and "「小橙」不算能管你的人" in req[-1] and "这个群的状态没变" in req[-1],
               "普通群友 @ 它「闭嘴」：照回，请求里写着他说的不算、状态没变", (req or [""])[-1][-400:])
         got, _ = await ask(G1, WANG, "/说了算")
-        check(got and "现在：安静" in got[-1][1] and "群主「阿木」" in got[-1][1] and "还有" in got[-1][1],
-              "/说了算：看得到现在安静、谁设的、还有多久（普通群友说的「闭嘴」没把它改成静音）", got)
+        check(got and "现在：安静" in got[-1][1] and "群主「阿*」" in got[-1][1] and "还有" in got[-1][1] and not leaks(got[-1][1]),
+              "/说了算：看得到现在安静、谁设的（名字打码）、还有多久（普通群友说的「闭嘴」没把它改成静音）", got)
+        got, _ = await ask(G1, OWNER, "/说了算 体检")
+        r = got[-1][1] if got else ""
+        check(got and "体检（AstrBot" in r and "只读，没改任何设置" in r and not leaks(r),
+              "群主 /说了算 体检：回了（只读：全局项和本群的），回复里没有测试用的号码、名字", got)
+        got, _ = await ask(G1, WANG, "/说了算 体检")
+        check(got and "体检只给群主、群管理员和 AstrBot 管理员看" in got[-1][1], "普通群友 /说了算 体检：不给看", got)
         got, req = await ask(G1, OWNER, "可以说话了", at_bot=True)
         check(got and req and "让你恢复正常说话" in req[-1], "群主「可以说话了」→ 恢复（请求里写着撤了）", (req or [""])[-1][-300:])
         await asyncio.sleep(1)
         got, _ = await ask(G1, WANG, "晚上吃火锅吧")
         check(got, "恢复以后：没 @ 的话主动回复又接了")
-        check("群 7001 群主「阿木」让它安静 → 到" in log_text() and "按「半小时」" in log_text(), "日志写清楚了：谁让它安静、到几点、按他说的多久")
+        check(f"{G(G1)} 群主「阿*」让它安静 → 到" in log_text() and "按「半小时」" in log_text(),
+              "日志写清楚了：谁让它安静、到几点、按他说的多久（群写「群#xxxx」、名字打码）")
 
         # ═════════ B 叫名字的静音 ═════════
         print("\n[B 群管理员不 @、叫它名字「小鱼 闭嘴十分钟」]")
@@ -413,41 +529,43 @@ async def main():
         print("\n[D QQ 禁言通知]")
         await ask(G2, WANG, "你好", at_bot=True)
         await qq.notice(notice_type="group_ban", sub_type="ban", group_id=G2, user_id=SELF, operator_id=OWNER, duration=600)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(1.5 * SLOW)
         got, req = await silent(G2, WANG, "在吗", at_bot=True)
         check(not got and not req, "它被禁言了：@ 它也不回、模型都不叫", (got, req[-1:]))
         got, req = await silent(G2, WANG, "/说了算", wait=3)
         check(not got, "被禁言时指令回复也不发", got)
-        check("群 7002 它被禁言了 10 分钟" in log_text(), "日志写了：被禁言 10 分钟、到几点之前什么都不发")
+        check(f"{G(G2)} 它被禁言了 10 分钟" in log_text(), "日志写了：被禁言 10 分钟、到几点之前什么都不发（群写「群#xxxx」）")
         await qq.notice(notice_type="group_ban", sub_type="lift_ban", group_id=G2, user_id=SELF, operator_id=OWNER, duration=0)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(1.5 * SLOW)
         got, req = await ask(G2, WANG, "现在呢", at_bot=True)
         check(got and req and "你在这个群被禁言了" in req[-1], "解禁通知一来马上恢复（请求里写着刚被禁言过）", (got, (req or [""])[-1][-300:]))
         await qq.notice(notice_type="group_ban", sub_type="ban", group_id=G2, user_id=0, operator_id=OWNER, duration=0)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(1.5 * SLOW)
         got, req = await silent(G2, ADMIN2, "全员禁言了你还在吗", at_bot=True)
         check(not got and not req, "全员禁言（它是普通群员）：群管理员 @ 它也不回", (got, req[-1:]))
         await qq.notice(notice_type="group_ban", sub_type="lift_ban", group_id=G2, user_id=0, operator_id=OWNER, duration=0)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(1.5 * SLOW)
         got, _ = await ask(G2, ADMIN2, "解了吗", at_bot=True)
         check(got, "全员禁言解除通知 → 恢复")
         await qq.notice(notice_type="group_ban", sub_type="ban", group_id=G2, user_id=0, operator_id=OWNER, duration=0)
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(1.5 * SLOW)
         got, _ = await ask(G2, WANG, "我能说话了诶", at_bot=True)
         check(got, "全员禁言、解除通知漏了：普通群友能说话了（全员禁言肯定解了）→ 自己恢复")
         SHUT[G2] = int(time.time()) + 300
         await qq.notice(notice_type="group_ban", sub_type="ban", group_id=G2, user_id=SELF, operator_id=OWNER, duration=0)
-        await asyncio.sleep(2)
+        await asyncio.sleep(2 * SLOW)
         got, req = await silent(G2, WANG, "禁言了吗", at_bot=True, wait=3)
         check(not got and not req and "查到它被禁言到" in log_text(), "禁言通知没带时长 → 去查 QQ（查到 5 分钟）→ 不回（不再按 30 天算）", log_text()[-600:])
         SHUT[G2] = 0  # QQ 那边解了，但解禁通知漏了
         await qq.ws.close()
-        await asyncio.sleep(2)
+        await asyncio.sleep(2 * SLOW)
         mid0 = qq.mid
+        sent0 = list(qq.sent)  # 换了一个假 QQ：它发过的照样留着（隐私守护要看）
         qq = FakeQQ()
         qq.mid = mid0 + 100
+        qq.sent = sent0
         await qq.connect()
-        await asyncio.sleep(10)
+        await asyncio.sleep(10 * SLOW)
         got, _ = await ask(G2, WANG, "现在能说了吧", at_bot=True)
         check(got and "查到它的禁言已经解了" in log_text(), "解禁通知漏了：NapCat 重新连上时查了一遍 → 恢复", log_text()[-600:])
 
@@ -457,16 +575,21 @@ async def main():
         token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 3600}, SECRET, algorithm="HS256")
         hdr = {"Authorization": f"Bearer {token}"}
         base = f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/extensions/{PNAME}"
+        panel = []  # 面板接口回的 JSON（没带 full=1 的）：隐私守护要看
         async with aiohttp.ClientSession() as s:
             async with s.get(f"{base}/state", headers=hdr) as r:
                 d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
             st = (d or {}).get("data") or {}
-            g1 = next((g for g in st.get("groups", []) if g.get("gid") == str(G1)), {})
-            check(r.status == 200 and g1.get("mode") == "quiet" and "阿木" in g1.get("by", ""), "GET state：读到 7001 在安静、谁设的", str(d)[:400])
-            async with s.post(f"{base}/action", headers=hdr, json={"op": "clear", "gk": g1.get("gk", "")}) as r:
+            g1 = next((g for g in st.get("groups", []) if g.get("show") == G(G1)), {})
+            check(r.status == 200 and g1.get("mode") == "quiet" and g1.get("by") == "群主「阿*」" and g1.get("ref", "").startswith("k:")
+                  and not leaks(panel[-1]), "GET state：按「群#xxxx」认得出 7001 在安静、谁设的（打码；带着按钮用的 ref，没有原号原名）",
+                  str(d)[:400])
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "clear", "ref": g1.get("ref", "")}) as r:
                 d = await r.json(content_type=None)
-            g1b = next((g for g in ((d or {}).get("data") or {}).get("groups", []) if g.get("gid") == str(G1)), {})
-            check(r.status == 200 and not g1b.get("mode"), "POST action：面板里解除", str(d)[:300])
+            panel.append(json.dumps(d, ensure_ascii=False))
+            g1b = next((g for g in ((d or {}).get("data") or {}).get("groups", []) if g.get("show") == G(G1)), {})
+            check(r.status == 200 and (d or {}).get("status") == "ok" and not g1b.get("mode"), "POST action（按 ref）：面板里解除", str(d)[:300])
             async with s.get(f"{base}/state") as r:
                 check(r.status in (401, 403), f"没登录读不到（{r.status}）")
             async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
@@ -475,6 +598,62 @@ async def main():
         await asyncio.sleep(1)
         got, _ = await ask(G1, WANG, "面板解除了吧")
         check(got, "面板解除以后没 @ 的话又接了")
+        ref1 = g1.get("ref", "")
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{base}/doctor", headers=hdr) as r:
+                d, code = await r.json(content_type=None), r.status
+            panel.append(json.dumps(d, ensure_ascii=False))
+            items = ((d or {}).get("data") or {}).get("items") or []
+            check(code == 200 and items and ((d or {}).get("data") or {}).get("summary") and not leaks(panel[-1]),
+                  f"GET doctor：体检 {len(items)} 项（三.2 的结构）读得到，里面没有测试号码、名字、群名", str(d)[:300])
+            async with s.get(f"{base}/spend", headers=hdr) as r:
+                d, code = await r.json(content_type=None), r.status
+            panel.append(json.dumps(d, ensure_ascii=False))
+            sp = (d or {}).get("data") or {}
+            check(code == 200 and sp.get("rows") and "today_calls" in sp and not leaks(panel[-1]),
+                  "GET spend：花费页读得到（拿不准时问模型那一路），里面没有测试号码", str(d)[:300])
+            no_auth = []
+            for path, body in (("doctor", None), ("spend", None), ("action", {"op": "clear", "ref": ref1})):
+                req_ = s.get(f"{base}/{path}") if body is None else s.post(f"{base}/{path}", json=body)
+                async with req_ as r:
+                    no_auth.append((path, r.status))
+            check(all(c in (401, 403) for _p, c in no_auth), "没登录：doctor / spend / action 也都是 401 / 403", no_auth)
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "set", "ref": ref1, "mode": "quiet", "minutes": 30}) as r:
+                d, code = await r.json(content_type=None), r.status
+            panel.append(json.dumps(d, ensure_ascii=False))
+            g1c = next((g for g in ((d or {}).get("data") or {}).get("groups", []) if g.get("show") == G(G1)), {})
+            check(code == 200 and (d or {}).get("status") == "ok" and g1c.get("mode") == "quiet"
+                  and 1500 <= int(g1c.get("left") or 0) <= 1800 and g1c.get("by") == "AstrBot 管理员「面板」",
+                  "POST action op=set（安静 30 分钟，按 ref）：设上了，到点 30 分钟后，谁设的写「面板」", str(d)[:400])
+        await asyncio.sleep(1)
+        got, req = await silent(G1, WANG, "面板设了安静吧")
+        check(not got and not req, "面板设的安静：没 @ 的话主动回复不接（连模型都没叫）", (got, req[-1:]))
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "clear", "ref": ref1}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "resident", "ref": ref1, "mode": "quiet"}) as r:
+                d, code = await r.json(content_type=None), r.status
+            panel.append(json.dumps(d, ensure_ascii=False))
+            g1d = next((g for g in ((d or {}).get("data") or {}).get("groups", []) if g.get("show") == G(G1)), {})
+            check(code == 200 and g1d.get("mode") == "quiet" and g1d.get("resident_only") and (g1d.get("resident") or {}).get("mode") == "quiet",
+                  "POST action op=resident（quiet）：设了常驻「安静」（不会自己到点）", str(d)[:400])
+        got, _ = await ask(G1, WANG, "/说了算")
+        check(got and "常驻「安静」中" in got[-1][1] and not leaks(got[-1][1]), "/说了算 头一行写着常驻（面板设的）", got)
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "resident", "ref": ref1, "mode": "off"}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            g1e = next((g for g in ((d or {}).get("data") or {}).get("groups", []) if g.get("show") == G(G1)), {})
+            check((d or {}).get("status") == "ok" and not g1e.get("mode") and not g1e.get("resident"), "POST action op=resident（off）：撤了常驻档", str(d)[:300])
+            # reveal：只认这次运行发出去过的 ref（这一次的返回带原号，跟 full=1 一样不进隐私守护）
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "reveal", "refs": [ref1]}) as r:
+                ok_ids = (((await r.json(content_type=None)) or {}).get("data") or {}).get("ids") or {}
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "reveal", "refs": [f"napcat:{G1}", str(G1), "k:abcdefghijkl"]}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            check(ok_ids.get(ref1) == f"napcat:{G1}" and not ((d or {}).get("data") or {}).get("ids"),
+                  "POST action op=reveal：ref 认得回原来的群；原号、编的 ref 一个都不认", (ok_ids == {ref1: f"napcat:{G1}"}, d))
 
         # ═════════ G 规则拿不准时问模型 ═════════
         print("\n[G 规则拿不准时问模型（这个测试里打开了；默认关）]")
@@ -488,32 +667,93 @@ async def main():
         got, req = await ask(G4, WANG, "你怎么还不安静", at_bot=True)
         check(len(judge_calls) == n0 and got, "普通群友说同一句：不问模型（他说了也改不了，不花这个钱），照常回", judge_calls[n0:])
         got, _ = await ask(G4, WANG, "/说了算")
-        check(got and "现在：安静" in got[-1][1] and "阿木" in got[-1][1], "状态还是群主设的安静（普通群友那句没改它）", got)
+        check(got and "现在：安静（群主「阿*」" in got[-1][1] and not leaks(got[-1][1]), "状态还是群主设的安静（普通群友那句没改它）", got)
         await ask(G4, OWNER, "/说了算 解除")
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{base}/spend", headers=hdr) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            sp = (d or {}).get("data") or {}
+            row = next((x for x in sp.get("rows") or [] if x.get("key") == "llm"), {})
+            check(sp.get("today_calls") == len(judge_calls) >= 1 and (row.get("today") or {}).get("calls") == len(judge_calls)
+                  and row.get("cap") == 30 and row.get("today_text") == f"{len(judge_calls)} / 30",
+                  f"spend：judge 今天 {len(judge_calls)} 次 / 上限 30（没配决策模型 → 退到对话模型，这一路上限按 30 算）", str(sp)[:500])
+            async with s.get(f"{base}/doctor", headers=hdr, params={"refresh": "1"}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            it = next((x for x in ((d or {}).get("data") or {}).get("items") or [] if x.get("id") == "model.judge"), {})
+            check(it.get("status") == "warn" and "对话模型" in str(it.get("title")), "体检标黄：拿不准时问的是这个群的对话模型", it)
+
+        # ═════════ H 只重载本插件以后：叫名字恢复照样认 ═════════
+        print("\n[H 只重载本插件以后（WebUI 保存本插件配置就会这样）：群主不 @、叫名字说「小鱼 可以说话了」照样恢复]")
+        n_boot = log_text().count("[群管说了算] v")
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/reload", headers=hdr) as r:
+                body = await r.text()
+        end = time.monotonic() + 20 * SLOW
+        while time.monotonic() < end and log_text().count("[群管说了算] v") <= n_boot:
+            await asyncio.sleep(0.3)
+        check(r.status == 200 and '"ok"' in body and log_text().count("[群管说了算] v") > n_boot,
+              "（准备）用 AstrBot 面板的接口重载本插件（跟在 WebUI 保存本插件配置一样：handler 摘掉再追加到最后）", body[:300])
+        await asyncio.sleep(2 * SLOW)
+        got, req = await ask(G1, OWNER, "安静点", at_bot=True)
+        check(got and req and "群主「阿木」刚才这句是让你在这个群安静" in req[-1], "重载以后：群主 @ 它「安静点」→ 安静", (req or [""])[-1][-300:])
+        await asyncio.sleep(1)
+        got, req = await silent(G1, WANG, "随便聊聊天")
+        check(not got and not req, "安静中没 @ 的：AstrBot 自带的主动回复还是不接（连模型都没叫）", (got, req[-1:]))
+        got, req = await ask(G1, OWNER, "小鱼 可以说话了")
+        check(got and req and "群主「阿木」刚才这句是让你恢复正常说话：这个群的「安静」撤了。" in req[-1],
+              "群主不 @、只叫名字「小鱼 可以说话了」→ 恢复了，模型那一轮带着刚改了什么（入口排在自带主动回复前面：重载以后也是）",
+              (got, (req or [""])[-1][-400:]))
+        got, _ = await ask(G1, WANG, "/说了算")
+        check(got and "现在：正常" in got[-1][1], "状态真恢复了", got)
 
         # ═════════ F 存档、日志 ═════════
         print("\n[F 存档、日志]")
         await ask(G3, ORANGE, "别理我", at_bot=True)
-        t0 = time.time()
-        await qq.say_private(WANG, "/说了算")
-        got = await qq.wait_reply(("p", WANG), t0)
-        check(got and "7003" not in got[-1][1] and "小橙" not in got[-1][1] and "有状态的群" not in got[-1][1]
-              and "7004" in got[-1][1],
-              "普通人私聊 /说了算：看不到别的群号、别人说过别接他的话；只看到他自己（静音时在 7004 说的「别理我」记下了、没回）", got)
-        t0 = time.time()
-        await qq.say_private(ORANGE, "/说了算")
-        got = await qq.wait_reply(("p", ORANGE), t0)
-        check(got and "7003" in got[-1][1], "小橙私聊 /说了算：看得到他自己在 7003 说过别接他的话", got)
-        t0 = time.time()
-        await qq.say_private(ASTR, "/说了算")
-        got = await qq.wait_reply(("p", ASTR), t0)
-        check(got and "7003" in got[-1][1] and "有状态的群" in got[-1][1], "AstrBot 管理员私聊 /说了算：看得到各个群", got)
+        got = await private(WANG, "/说了算")
+        r = got[-1][1] if got else ""
+        check(got and G(G3) not in r and "小*" not in r and "有状态的群" not in r and G(G4) in r and not leaks(r),
+              "普通人私聊 /说了算：看不到别的群（编号也没有）、别人说过别接他的话；只看到他自己（静音时在 7004 说的「别理我」记下了、没回）"
+              "——群写「群#xxxx」", got)
+        got = await private(ORANGE, "/说了算")
+        r = got[-1][1] if got else ""
+        check(got and G(G3) in r and not leaks(r), "小橙私聊 /说了算：看得到他自己在 7003 说过别接他的话（群写「群#xxxx」）", got)
+        got = await private(ASTR, "/说了算")
+        r = got[-1][1] if got else ""
+        check(got and G(G3) in r and "有状态的群" in r and not leaks(r), "AstrBot 管理员私聊 /说了算：看得到各个群（打码）", got)
+        # 存档攒着写：改了状态一般马上写，紧跟着的改动攒够 SAVE_GAP（3 秒）合成一次 —— 等它写完再读（不靠 terminate：SIGTERM 不调它）；
+        # 最多等 SAVE_GAP + 2 秒（× E2E_SLOW）
         sf = ROOT / "data" / "plugin_data" / PNAME / "state.json"
-        st = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
-        check(any(k.endswith(f"|{ORANGE}") for k in (st.get("hush") or {})), "状态存在 data/plugin_data 里（重启还在）", list(st))
+        st, end = {}, time.monotonic() + 5 * SLOW
+        while time.monotonic() < end:
+            try:
+                st = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+            except ValueError:  # 正好读到一半（原子替换前后）
+                st = {}
+            if any(k.endswith(f"|{ORANGE}") for k in (st.get("hush") or {})):
+                break
+            await asyncio.sleep(0.5)
+        check(any(k.endswith(f"|{ORANGE}") for k in (st.get("hush") or {})), "状态存在 data/plugin_data 里（重启还在；攒着写的那几秒等它写完）", list(st))
+        hk = list(st.get("hush") or {})
+        check(st.get("schema") == 2 and hk and all(re.fullmatch(r"[^|:]+:\d+\|\d+", k) for k in hk),
+              "state.json 带 schema 2；hush 的键照旧是「平台:群号|QQ」（老读法照样认）", (st.get("schema"), len(hk)))
+        bdir = sf.parent / "backups"
+        baks = sorted(p.name for p in bdir.glob("state.bak-*.json")) if bdir.exists() else []
+        check(any(b.startswith(f"state.bak-{d}") for b in baks for d in {bj_day(), bj_day(T0)}),
+              "backups/ 里有当天的备份（每天第一次写之前留一份，按 AstrBot 的时区）", baks)
+        lines, badb = boot_doctor_ok(log_text())
+        check(lines and not badb and any("体检（平台加载完）：" in ln for ln in lines),
+              f"开机日志只有问题行：开机、平台加载完那两次体检的 {len(lines)} 行都是【错误】/【警告】或者一行汇总", badb[:3] or lines[:3])
+        check("[群管说了算] 处理这条消息出错" not in log_text() and "出错（这条照常）" not in log_text(), "插件自己没报过错", "")
         bad = real_tracebacks(log_text())
         check(not bad, "整个过程 AstrBot 日志里没有 Traceback（主动回复被拦时它自己打的 GeneratorExit 不算）", bad[:1] or "")
-        check("[群管说了算] 处理这条消息出错" not in log_text() and "出错（这条照常）" not in log_text(), "插件自己没报过错", "")
+        mine = plugin_lines(log_text())
+        said = [t for _w, t, _t in qq.sent]
+        bad = [x for x in mine + panel + said if leaks(x)]
+        check(len(mine) > 10 and not bad, f"隐私守护：本插件的 {len(mine)} 行日志、{len(panel)} 次面板接口的 JSON（state / doctor / spend / action，"
+              f"带原号的 reveal 那次除外）、它在群里和私聊发的 {len(said)} 条字（指令回复、体检回复都在里面）里，测试用的号码、名字、群名一个都没有",
+              [(leaks(x), x[:200]) for x in bad[:3]])
     finally:
         proc.terminate()
         try:
