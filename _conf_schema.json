@@ -3,25 +3,8 @@
     "description": "开启 鱼力max · 群管说了算",
     "type": "bool",
     "default": true,
-    "hint": "关掉以后什么都不管：群管说安静不算、群友说别接我也不算、被禁言了也照常叫模型（发不出去）。"
-  },
-  "quiet_default_min": {
-    "description": "没说多久时，安静 / 静音几分钟",
-    "type": "int",
-    "default": 30,
-    "hint": "群管只说了「安静点」「闭嘴」没说多久，就按这么多分钟，到点自己恢复。说了「一小时」「到晚上」「到 8 点」就按他说的。"
-  },
-  "max_hours": {
-    "description": "安静 / 静音最长几小时",
-    "type": "float",
-    "default": 24,
-    "hint": "群管说「以后都别说了」「闭嘴三天」也最多这么久，到点自己恢复。想让它在某个群长期不说话，用 AstrBot 自己的会话管理关掉那个群。"
-  },
-  "hush_hours": {
-    "description": "群友「别接我的话」管几小时",
-    "type": "float",
-    "default": 24,
-    "hint": "有人说「别理我 / 别接我的话 / 别 @ 我」：这么久里他没 @ 它、没引用它的话，它不主动接（他 @ 它照回）。他说了多久就按他说的（最长 7 天）；他说「可以理我了」马上撤。"
+    "obvious_hint": true,
+    "hint": "第一次用：填「它的名字」，再发 /说了算 体检，没有错误、警告就好了；群主 @ 它说「安静点」试试。关掉 = 什么都不管（被禁言了也照常叫模型）。"
   },
   "owner_counts": {
     "description": "群主说了算",
@@ -41,29 +24,192 @@
     "default": true,
     "hint": "AstrBot 配置里「管理员 ID」里的人，在哪个群说都算（不管他在群里是什么身份）。"
   },
+  "quiet_default_min": {
+    "description": "没说多久时，安静 / 静音几分钟",
+    "type": "int",
+    "default": 30,
+    "hint": "群管只说「安静点」「闭嘴」没说多久，就按这么多分钟，到点自己恢复；说了「一小时」「到晚上」「到 8 点」就按他说的。"
+  },
   "names": {
     "description": "它的名字 / 外号",
     "type": "list",
     "default": [],
-    "hint": "群管不 @ 它、只叫名字说「小鱼安静点」也算。它的 QQ 昵称和在群里的名片会自己查，这里填别的叫法。至少 2 个字（一个字太容易误认）。"
+    "hint": "群管不 @ 它、只叫名字说「小鱼安静点」也算。它的 QQ 昵称和群名片会自己查，这里填别的叫法；至少 2 个字（一个字太容易误认）。"
   },
-  "use_llm": {
-    "description": "规则拿不准时问一次模型（默认关）",
+  "show_advanced": {
+    "description": "显示高级项",
     "type": "bool",
     "default": false,
-    "hint": "「可以说话了吗」「你怎么还不安静」这种问句、又让安静又让恢复的，规则拿不准就不改。开了会问一次模型（每个群每小时最多 10 次，同一句 10 分钟内不重复问；模型没答上来的那次，过 1 分钟可以再问）；改不改、谁有权改还是按身份卡，模型说了不算。"
+    "hint": "关着只是收起来：改过的高级项照样生效。"
   },
-  "judge_provider_id": {
-    "description": "拿不准时问哪个模型",
-    "type": "string",
-    "default": "",
-    "_special": "select_provider",
-    "hint": "只在上面那项开着时用。留空 = 用这个群当前的对话模型；换成便宜的小模型也行（一次几百 token）。"
+  "max_hours": {
+    "description": "安静 / 静音最长几小时",
+    "type": "float",
+    "default": 24,
+    "condition": {"show_advanced": true},
+    "hint": "群管说「以后都别说了」「闭嘴三天」也最多这么久，到点自己恢复。想这个群以后只回 @：群主发 /说了算 常驻 安静（不会自己到点）。"
+  },
+  "resident_admin_ok": {
+    "description": "群管理员也能设常驻档（默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：群管理员也能用 /说了算 常驻 安静|静音 设、撤他自己设的常驻档。关着：只有群主和 AstrBot 管理员能设。群主设的群管理员照样撤不掉。"
+  },
+  "hush_hours": {
+    "description": "群友「别接我的话」管几小时",
+    "type": "float",
+    "default": 24,
+    "condition": {"show_advanced": true},
+    "hint": "有人说「别理我 / 别接我的话」：这么久里他没 @ 它的话不主动接（@ 照回）。他说了多久按他说的（最长 7 天），说「可以理我了」马上撤。"
+  },
+  "hush_other_on": {
+    "description": "群管能让它别理某个群友（默认开）",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "群主 / 管理员 @ 它说「别理他」并 @ 那个人：这段时间他的话（@ 它也算）不交给模型。不对群主、管理员用；谁设的谁撤。关掉 = 不认。"
+  },
+  "hush_other_min": {
+    "description": "群管让它别理某人：没说多久时管几分钟",
+    "type": "int",
+    "default": 30,
+    "condition": {"show_advanced": true},
+    "hint": "群管只说「别理他」没说多久，就按这么多分钟，到点自己恢复；说了多久按他说的，最长按上面「别接我的话」那项的小时数。"
+  },
+  "extra_quiet_words": {
+    "description": "另认的「安静」说法（群里自己的叫法）",
+    "type": "list",
+    "default": [],
+    "condition": {"show_advanced": true},
+    "hint": "群管冲它说（@ / 叫名字 / 唤醒词）、整句是这些就让它安静，可以带时长（「退下 30分钟」）。要整句：「我也想退下了」不算。至少 2 个字。"
+  },
+  "extra_mute_words": {
+    "description": "另认的「静音」说法",
+    "type": "list",
+    "default": [],
+    "condition": {"show_advanced": true},
+    "hint": "整句是这些就让它静音（只有群主 / 管理员 @ 它才回）。规则同上：要整句、可以带时长、至少 2 个字。"
+  },
+  "extra_restore_words": {
+    "description": "另认的「恢复说话」说法",
+    "type": "list",
+    "default": [],
+    "condition": {"show_advanced": true},
+    "hint": "整句是这些就提前恢复（比如「上班了」）。跟内置说法方向相反时以这里为准，日志会提醒；/说了算 帮助 里列得出来。"
   },
   "notice": {
     "description": "改了状态时发一句系统提示（默认关）",
     "type": "bool",
     "default": false,
-    "hint": "开了以后，群管让它安静 / 恢复、群友说别接他的话时，插件自己在群里发一句「（系统提示）本群进入「安静」，到 14:32……」。关着时只有模型自己回那一句（它知道谁让它怎样、到几点）。"
+    "condition": {"show_advanced": true},
+    "hint": "开了：群管让它安静 / 恢复、群友说别接他的话时，插件自己在群里发一句「（系统提示）本群进入「安静」…」。关着：只有模型自己回那一句。"
+  },
+  "react_on_change": {
+    "description": "改了状态时在那条消息上贴个表情（默认开）",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "开了：群管让它安静 / 恢复、群友说别接他的话，真改成了就在那条消息上贴个表情当回执，不发文字。没改成的、指令、被禁言的群不贴。被风控就关掉。"
+  },
+  "react_emoji_id": {
+    "description": "改了状态贴哪个表情（QQ 表情编号）",
+    "type": "int",
+    "default": 124,
+    "condition": {"show_advanced": true, "react_on_change": true},
+    "hint": "默认 124（OK 手势）。同一个编号在不同 QQ 版本上显示可能不一样；协议端不支持贴表情就静默跳过。"
+  },
+  "react_when_muted_at": {
+    "description": "静音中被 @ 时贴个表情（默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：静音时普通群友 @ 它（不会回），在他那条上贴个表情，让他知道它在静音、不是坏了。每人每段静音最多贴一次。"
+  },
+  "react_muted_emoji_id": {
+    "description": "静音中被 @ 时贴哪个表情（QQ 表情编号）",
+    "type": "int",
+    "default": 33,
+    "condition": {"show_advanced": true, "react_when_muted_at": true},
+    "hint": "默认 33（嘘）。同一个编号在不同 QQ 版本上显示可能不一样；协议端不支持就静默跳过。"
+  },
+  "stop_inflight_on_mute": {
+    "description": "静音时打断正在生成的回复（默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：群管让它静音的那一刻叫停这个群正在生成的回复，也会取消这个群正在跑的后台工具任务（取消了就没了）。关着：在途的那条到发出前再按状态拦。"
+  },
+  "mute_blocks_tasks": {
+    "description": "静音时也拦定时 / 后台任务（默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：静音期间 AstrBot 的定时任务、后台任务到点不跑不发，拦下的就没了、不会补。关着：照常跑，只记一笔「静音中放行了几个」。被禁言时一律不跑。"
+  },
+  "angel_clear_on_restore": {
+    "description": "群管恢复时顺手清掉天使之心的静默（默认开）",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "装了天使之心才有用：群管真恢复了，顺手清掉它在本群的静默（掌嘴词谁说都算）。只清本群共享的那份和恢复的那个人自己的，别的群友自己选的不动。关掉 = 一点不碰它。"
+  },
+  "use_llm": {
+    "description": "规则拿不准时问一次模型（默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：问句、又让安静又让恢复这种规则拿不准的，问一次模型再定（改不改、谁有权改照样按 QQ 身份）。关着：拿不准就不改，不额外花钱。"
+  },
+  "judge_provider_id": {
+    "description": "拿不准时问哪个模型（选个便宜的）",
+    "type": "string",
+    "default": "",
+    "_special": "select_provider",
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "留空 = 先用 AstrBot 的决策模型，没配再用这个群的对话模型（往往最贵）"
+  },
+  "judge_daily_max": {
+    "description": "拿不准时问模型：每天最多几次",
+    "type": "int",
+    "default": 100,
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "到了就当天不再问，拿不准的照旧不改；按 AstrBot 的时区第二天清零，没问成的不算。用对话模型时这项没改过就按 30 次；填 0 = 不问。"
+  },
+  "judge_timeout_sec": {
+    "description": "拿不准时问模型：最多等几秒",
+    "type": "int",
+    "default": 8,
+    "slider": {"min": 3, "max": 20, "step": 1},
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "等不到就当没问成、不改状态。这一句要等它判完才轮到回复，所以别调太长（3～20 秒）。"
+  },
+  "price_miss": {
+    "description": "价格：输入没命中缓存（美元 / 百万 token）",
+    "type": "float",
+    "default": 0.15,
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "只用来在面板把问模型用掉的 token 折成钱，默认按 DeepSeek。决策模型那一路拿不到 token 数，只记次数。"
+  },
+  "price_hit": {
+    "description": "价格：输入命中缓存（美元 / 百万 token）",
+    "type": "float",
+    "default": 0.003,
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "只用来在面板折算钱。同一段开头反复发，模型那边会缓存，命中的部分便宜很多。"
+  },
+  "price_out": {
+    "description": "价格：输出（美元 / 百万 token）",
+    "type": "float",
+    "default": 0.6,
+    "condition": {"show_advanced": true, "use_llm": true},
+    "hint": "只用来在面板折算钱。模型回的字（含推理模型的思考部分）按这个价。"
+  },
+  "log_raw": {
+    "description": "日志写完整群号和原话（排障用，默认关）",
+    "type": "bool",
+    "default": false,
+    "condition": {"show_advanced": true},
+    "hint": "开了：只有日志写完整的群号、QQ 号、名字和原话，30 分钟后自动回到打码（要再开：先关再开）；面板、指令回复照样打码。关着：日志里写编号（群#xxxx），名字只留第一个字。"
   }
 }

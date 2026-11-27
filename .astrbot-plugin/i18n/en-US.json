@@ -1,0 +1,49 @@
+{
+  "metadata": {
+    "display_name": "FatFish · Admins Decide",
+    "short_desc": "The group owner says quiet, it goes quiet; members can opt out of its replies",
+    "desc": "When the group owner or an admin tells it to be quiet, it only answers @-mentions; told to shut up, it only answers admins; it comes back by itself when the time is up. A member who says \"don't reply to me\" is left alone, and it stays silent while muted by QQ. Works out of the box with nothing to fill in, makes no extra model calls by default, and only trusts the roles QQ reports. Works alongside the other FatFish plugins without stepping on them. QQ (aiocqhttp) only; the commands and replies are in Chinese."
+  },
+  "views": {
+    "panel": {
+      "title": "Admins Decide panel",
+      "description": "Health check, group states, spending, troubleshooting"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "Admins Decide panel",
+      "description": "Health check, group states, spending, troubleshooting"
+    }
+  },
+  "config": {
+    "enabled": {
+      "description": "Enable FatFish · Admins Decide",
+      "hint": "First time: fill in its name, then send /说了算 体检 (health check); no errors or warnings means you are set. Off = it manages nothing (even while muted by QQ it keeps calling the model)."
+    },
+    "owner_counts": {
+      "description": "The group owner has the say",
+      "hint": "What the QQ group owner says to it (by @-mention or by name) counts: be quiet, shut up, you can talk again."
+    },
+    "admin_counts": {
+      "description": "Group admins have the say",
+      "hint": "QQ group admins count too. Only the role QQ reports matters; claiming to be an admin does not. Bots recognized by FatFish AI Guard never count."
+    },
+    "astrbot_admin_counts": {
+      "description": "AstrBot admins have the say",
+      "hint": "People in AstrBot's admin ID list count in every group, whatever their role there."
+    },
+    "quiet_default_min": {
+      "description": "Minutes of quiet / mute when no duration is given",
+      "hint": "Without a duration it lasts this many minutes and then lifts by itself; a stated duration (an hour, until evening, until 8) wins."
+    },
+    "names": {
+      "description": "Its names / nicknames",
+      "hint": "Calling it by name without @ counts too. Its QQ nickname and group card are looked up automatically; add other names here, at least 2 characters each."
+    },
+    "show_advanced": {
+      "description": "Show advanced options",
+      "hint": "Hiding only folds them; changed values still apply."
+    }
+  }
+}

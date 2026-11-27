@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
-"""各个群现在的状态：安静 / 静音（群管说的）、QQ 禁言（QQ 那边的事实）、群友的「别接我的话」。不依赖 AstrBot。
+"""各个群现在的状态：安静 / 静音（群管说的）、QQ 禁言（QQ 那边的事实）、群友的「别接我的话」、群管让它别理的人。不依赖 AstrBot。
 
 都带到点时间：读的时候过了点就当没有（不靠后台准时清，重启、卡了一会儿都不会多关它）；后台定时清掉过期的、记一笔。
+只有一样不带到点时间：常驻档（groupadmin-06，每个群的 groups[群]["base"]）—— 群主 / AstrBot 管理员用「/说了算 常驻 安静|静音」
+设的「这个群以后只回 @」，接在临时层下面（chain 合成一层，until 当无穷大、resident=True），只有「/说了算 常驻 取消」撤得掉；
+「可以说话了」、/说了算 解除、面板「解除」只撤临时层，到点清理也不清它。老存档没有 base = 没有常驻档（不用迁移）。
+群管让它别理某个群友（groupadmin-C3）：单独一张表 ignore，键是「群|QQ」，带到点时间和设的人的身份（谁设的谁撤，身份高的也能撤）。
+层记录、「别接我的话」、别理他、常驻档里另存 mid（触发它的那条消息的 message_id，给以后「撤回就撤销」留的口子；现在不用、不显示）。
 整个存成一个 dict，main.py 负责写进 plugin_data。
 """
 
@@ -15,6 +20,7 @@ LOG_MAX = 60
 MODE_NAME = {"quiet": "安静", "mute": "静音"}
 STRICT = {"quiet": 1, "mute": 2}  # 静音比安静严
 RANK = {"群管理员": 1, "群主": 2, "AstrBot 管理员": 3}  # 身份高低：群主设的，群管理员撤不掉
+INF = float("inf")  # 常驻层的「到点时间」：不会自己到点（只在内存里合成，不写进存档）
 
 
 def rank_of(rec):
@@ -33,19 +39,27 @@ def _num(v, d=0.0):
         return d
 
 
+def _with_mid(rec, mid):
+    """触发它的那条消息的 message_id（给以后「撤回就撤销」用）：有才记，没有不多一个空字段"""
+    if mid:
+        rec["mid"] = str(mid)[:64]
+    return rec
+
+
 class GroupStore:
     def __init__(self, data=None, clock=time.time):
         d = data if isinstance(data, dict) else {}
         self.clock = clock
         self.groups = d.get("groups") if isinstance(d.get("groups"), dict) else {}
         self.hush = d.get("hush") if isinstance(d.get("hush"), dict) else {}
+        self.ignore = d.get("ignore") if isinstance(d.get("ignore"), dict) else {}  # 群管让它别理的人（老存档没有 = 空）
         self.log = deque(
             [x for x in (d.get("log") or []) if isinstance(x, dict)], maxlen=LOG_MAX
         )
         self.dirty = False
 
     def dump(self):
-        return {"groups": self.groups, "hush": self.hush, "log": list(self.log)}
+        return {"groups": self.groups, "hush": self.hush, "ignore": self.ignore, "log": list(self.log)}
 
     def _g(self, gk):
         g = self.groups.get(gk)
@@ -60,63 +74,132 @@ class GroupStore:
     # ───────── 安静 / 静音（群管说的；分高低）─────────
     # 一个群的安静 / 静音是一摞：最上面是后加的。身份低的人（群管理员）只能在身份高的人（群主 / AstrBot 管理员）
     # 设的那层上面往严了加；他撤 / 到点了 → 回到下面那层。身份够的人设的会把他能管的那几层整个换掉。
-    def chain(self, gk, now=None):
-        """这个群还在生效的那几层（从上往下）"""
+    # 最底下可能还有一层常驻档（base，不带到点时间）：不在 prev 链里，chain 的时候合成一层接在最下面。
+    def temp_chain(self, gk, now=None):
+        """这个群还在生效的临时层（从上往下；不含常驻档）"""
         now = self.clock() if now is None else now
         out, m, n = [], (self.groups.get(gk) or {}).get("mode"), 0
         while isinstance(m, dict) and n < 10:
-            if m.get("mode") in MODE_NAME and _num(m.get("until")) > now:
+            if m.get("mode") in MODE_NAME and not m.get("resident") and _num(m.get("until")) > now:
                 out.append(m)
             m, n = m.get("prev"), n + 1
         return out
 
+    def resident(self, gk):
+        """常驻档 → 合成好的一层（until = 无穷大、resident=True；不是存档里那个 dict）；没有 → None"""
+        g = self.groups.get(gk)
+        b = g.get("base") if isinstance(g, dict) else None
+        if not isinstance(b, dict) or b.get("mode") not in MODE_NAME:
+            return None
+        return dict(b, until=INF, resident=True)
+
+    def chain(self, gk, now=None):
+        """这个群还在生效的那几层（从上往下）：临时层，最下面接上常驻档（有的话）"""
+        out = self.temp_chain(gk, now)
+        r = self.resident(gk)
+        if r is not None:
+            out.append(r)
+        return out
+
     def mode(self, gk, now=None):
-        """这个群现在的安静 / 静音（最上面还在生效的那层；都过了点 = None）"""
+        """这个群现在的安静 / 静音（最上面还在生效的那层；临时层都过了点 → 常驻档；都没有 = None）"""
         c = self.chain(gk, now)
         return c[0] if c else None
 
-    def put_mode(self, gk, mode, until, rank, by="", name="", role="", said="", now=None):
+    def put_mode(self, gk, mode, until, rank, by="", name="", role="", said="", now=None, mid=""):
         """群管让它安静 / 静音 → {"how": set（换掉）/ stack（加在上面）/ kept（下面那层本来就更严或一样、管得更久）/
-        denied（想改松，改不了）, "rec": 新的那层, "base": 比他身份高的那层}"""
+        denied（想改松，改不了）, "rec": 新的那层, "base": 比他身份高的那层, "resident": 常驻档（到点以后回到它；没有 = None）,
+        "under": 把这一层夹短了 / 判成 kept 的那层常驻档（没有 = None）}。
+        比他身份高的那层是常驻档时：新的这层不指向它（prev 链里不放常驻档，不然 chain 里会出现两次）。
+        常驻档身份比他高、又比这一句严（群主常驻静音，上面压着群主自己的临时安静，群管理员再说「安静一小时」）：比他身份高的
+        那几层临时层到点以后就轮到常驻档 —— 他这一层最多管到那时候，不然到点以后压在常驻档上面的是他那层松的，等于身份低的人
+        把常驻档改松了（KS2）。夹短以后跟 base 一样严、又不比它久 → kept"""
         now = self.clock() if now is None else now
-        base = next((r for r in self.chain(gk, now) if rank_of(r) > rank), None)
-        rec = {
+        c = self.chain(gk, now)
+        base = next((r for r in c if rank_of(r) > rank), None)
+        res = self.resident(gk)
+        rec = _with_mid({
             "mode": mode, "until": float(until), "rank": int(rank), "by": str(by), "name": str(name)[:24],
             "role": str(role), "said": str(said)[:60], "t": float(now),
-        }
+        }, mid)
         if base is None:
             self._g(gk)["mode"] = rec
             self.dirty = True
-            return {"how": "set", "rec": rec, "base": None}
+            return {"how": "set", "rec": rec, "base": None, "resident": res, "under": None}
         if STRICT[mode] < STRICT[base["mode"]]:
-            return {"how": "denied", "rec": None, "base": base}
+            return {"how": "denied", "rec": None, "base": base, "resident": res, "under": None}
+        under = None
+        if (res is not None and not base.get("resident") and rank_of(res) > rank
+                and STRICT[mode] < STRICT.get(res.get("mode"), 0)):
+            cap = max([_num(r.get("until")) for r in c if not r.get("resident") and rank_of(r) > rank] or [float(now)])
+            if float(until) > cap:
+                until, under = cap, res
+                rec["until"] = float(cap)
         if STRICT[mode] == STRICT[base["mode"]] and float(until) <= _num(base.get("until")):
-            return {"how": "kept", "rec": None, "base": base}
-        rec["prev"] = base
+            return {"how": "kept", "rec": None, "base": base, "resident": res, "under": under}
+        if not base.get("resident"):
+            rec["prev"] = base
         self._g(gk)["mode"] = rec
         self.dirty = True
-        return {"how": "stack", "rec": rec, "base": base}
+        return {"how": "stack", "rec": rec, "base": base, "resident": res, "under": under}
 
     def clear_mode(self, gk, rank=99, now=None):
-        """撤掉他能撤的那几层 → {"how": none（本来就没有）/ denied（最上面那层身份比他高）/ cleared（全撤了）/
-        partial（撤了上面的，回到身份比他高的那层）, "old": 原来最上面那层, "now": 撤完以后生效的那层}"""
+        """撤掉他能撤的那几层（只撤临时层：常驻档只有 clear_base 撤得掉）→ {"how": none（本来就没有）/
+        resident（只剩常驻档：「可以说话了」撤不掉它）/ denied（最上面那层身份比他高）/ cleared（全撤了）/
+        partial（撤了上面的，回到身份比他高的那层或者常驻档）, "old": 原来最上面那层, "now": 撤完以后生效的那层}"""
         now = self.clock() if now is None else now
         c = self.chain(gk, now)
-        if not c:
-            g = self.groups.get(gk)
-            if isinstance(g, dict) and g.pop("mode", None) is not None:
+        g = self.groups.get(gk)
+        if not c or c[0].get("resident"):
+            if isinstance(g, dict) and g.pop("mode", None) is not None:  # 过了点的临时层残留：顺手清掉
                 self.dirty = True
-            return {"how": "none", "old": None, "now": None}
+            if not c:
+                return {"how": "none", "old": None, "now": None}
+            return {"how": "resident", "old": c[0], "now": c[0]}
         if rank_of(c[0]) > rank:
             return {"how": "denied", "old": c[0], "now": c[0]}
-        rest = next((r for r in c if rank_of(r) > rank), None)
+        rest = next((r for r in c if r.get("resident") or rank_of(r) > rank), None)
         g = self._g(gk)
-        if rest is None:
+        if rest is None or rest.get("resident"):
             g.pop("mode", None)
         else:
             g["mode"] = rest
         self.dirty = True
         return {"how": "partial" if rest else "cleared", "old": c[0], "now": rest}
+
+    # ───────── 常驻档（groupadmin-06：不带到点时间，只认 /说了算 常驻）─────────
+    def put_base(self, gk, mode, rank, by="", name="", role="", said="", now=None, mid=""):
+        """设常驻档 → {"how": set（新设）/ replaced（换掉身份不比他高的人设的）/ same（本来就是这一档，不动）/
+        denied（身份比他高的人设的，改不了：往严了、往松了都不行，常驻档只有一份）, "rec": 合成好的新一层 / None, "old": 原来那层 / None}"""
+        now = self.clock() if now is None else now
+        old = self.resident(gk)
+        if old is not None and rank_of(old) > rank:
+            return {"how": "denied", "rec": None, "old": old}
+        if old is not None and old.get("mode") == mode and rank_of(old) >= rank:
+            return {"how": "same", "rec": None, "old": old}
+        rec = _with_mid({
+            "mode": mode, "rank": int(rank), "by": str(by), "name": str(name)[:24], "role": str(role),
+            "said": str(said)[:60], "t": float(now),
+        }, mid)
+        self._g(gk)["base"] = rec
+        self.dirty = True
+        return {"how": "replaced" if old is not None else "set", "rec": dict(rec, until=INF, resident=True), "old": old}
+
+    def clear_base(self, gk, rank=99):
+        """撤常驻档 → {"how": none（本来就没有）/ denied（身份比他高的人设的）/ cleared, "old": 原来那层 / None}"""
+        old = self.resident(gk)
+        g = self.groups.get(gk)
+        if old is None:
+            if isinstance(g, dict) and g.pop("base", None) is not None:  # 写坏了的残留
+                self.dirty = True
+            return {"how": "none", "old": None}
+        if rank_of(old) > rank:
+            return {"how": "denied", "old": old}
+        g.pop("base", None)
+        if not g:
+            self.groups.pop(gk, None)
+        self.dirty = True
+        return {"how": "cleared", "old": old}
 
     # ───────── QQ 禁言（QQ 那边的事实）─────────
     def ban(self, gk, now=None):
@@ -220,9 +303,9 @@ class GroupStore:
             return h
         return None
 
-    def set_hush(self, gk, uid, until, name="", said="", now=None):
+    def set_hush(self, gk, uid, until, name="", said="", now=None, mid=""):
         now = self.clock() if now is None else now
-        rec = {"until": float(until), "name": str(name)[:24], "said": str(said)[:60], "t": float(now)}
+        rec = _with_mid({"until": float(until), "name": str(name)[:24], "said": str(said)[:60], "t": float(now)}, mid)
         self.hush[self._hk(gk, uid)] = rec
         self.dirty = True
         return rec
@@ -244,9 +327,61 @@ class GroupStore:
         out.sort(key=lambda x: _num(x[1].get("t")))
         return out
 
+    # ───────── 群管让它别理某个群友（groupadmin-C3）─────────
+    # 跟「别接我的话」分开存（那个是他自己说的、只管没 @ 它的话；这个是群管说的，@ 它、引用它的也不交给模型）。
+    # 记 until、rank（设的人的身份高低）、by（设的人的 QQ）、by_name、role（设的人的身份名）、name（他的名字）、said、t、mid。
+    # 谁设的谁撤：身份比设的人低的撤不掉、也改不了；身份够的人再设一遍 = 换掉（到点时间按新的）
+    def ignored(self, gk, uid, now=None):
+        """群管让它别理这个人（还没到点）→ 那条记录；没有 → None"""
+        now = self.clock() if now is None else now
+        h = self.ignore.get(self._hk(gk, uid))
+        if isinstance(h, dict) and _num(h.get("until")) > now:
+            return h
+        return None
+
+    def set_ignore(self, gk, uid, until, rank, by="", by_name="", role="", name="", said="", now=None, mid=""):
+        """→ {"how": set（新设）/ replaced（换掉身份不比他高的人设的）/ kept（身份比他高的人设的，不动）, "rec", "old"}"""
+        now = self.clock() if now is None else now
+        old = self.ignored(gk, uid, now)
+        if old is not None and rank_of(old) > rank:
+            return {"how": "kept", "rec": None, "old": old}
+        rec = _with_mid({
+            "until": float(until), "rank": int(rank), "by": str(by), "by_name": str(by_name)[:24], "role": str(role),
+            "name": str(name)[:24], "said": str(said)[:60], "t": float(now),
+        }, mid)
+        self.ignore[self._hk(gk, uid)] = rec
+        self.dirty = True
+        return {"how": "replaced" if old is not None else "set", "rec": rec, "old": old}
+
+    def clear_ignore(self, gk, uid, rank=99, now=None):
+        """撤「别理他」→ {"how": none（本来就没有）/ denied（身份比他高的人设的）/ cleared, "old"}"""
+        now = self.clock() if now is None else now
+        k = self._hk(gk, uid)
+        old = self.ignored(gk, uid, now)
+        if old is None:
+            if self.ignore.pop(k, None) is not None:  # 过了点的残留
+                self.dirty = True
+            return {"how": "none", "old": None}
+        if rank_of(old) > rank:
+            return {"how": "denied", "old": old}
+        self.ignore.pop(k, None)
+        self.dirty = True
+        return {"how": "cleared", "old": old}
+
+    def ignored_in(self, gk, now=None):
+        """这个群里群管让它别理的人 → [(QQ, 记录)]（先设的在前）"""
+        now = self.clock() if now is None else now
+        out = []
+        for k, h in self.ignore.items():
+            g, _, uid = k.rpartition("|")
+            if g == gk and isinstance(h, dict) and _num(h.get("until")) > now:
+                out.append((uid, h))
+        out.sort(key=lambda x: _num(x[1].get("t")))
+        return out
+
     # ───────── 到点清掉 ─────────
     def expire(self, now=None):
-        """清掉过了点的 → [(哪种, 群, 详情)]，给日志和面板用"""
+        """清掉过了点的 → [(哪种, 群, 详情)]，给日志和面板用。常驻档不清（不会到点），只剩常驻档的群也不删"""
         now = self.clock() if now is None else now
         out = []
         for gk, g in list(self.groups.items()):
@@ -255,13 +390,17 @@ class GroupStore:
                 continue
             m = g.get("mode")
             if isinstance(m, dict) and _num(m.get("until")) <= now:
-                rest = self.chain(gk, now)
+                rest = self.temp_chain(gk, now)
+                res = self.resident(gk)
                 if rest:  # 上面那层到点了：回到下面身份高的人设的那层
                     g["mode"] = rest[0]
                     out.append(("mode_back", gk, dict(m, back=rest[0])))
                 else:
                     g.pop("mode", None)
-                    out.append(("mode", gk, m))
+                    if res is not None:  # 临时层都到点了：回到常驻档
+                        out.append(("mode_back", gk, dict(m, back=res)))
+                    else:
+                        out.append(("mode", gk, m))
             b = g.get("ban")
             if isinstance(b, dict) and not self.ban(gk, now):
                 g.pop("ban", None)
@@ -270,20 +409,26 @@ class GroupStore:
             bl = g.get("ban_last")
             if isinstance(bl, dict) and now - _num(bl.get("lifted")) > 86400:
                 g.pop("ban_last", None)  # 一天前解的禁言不用再提
-            if not any(k in g for k in ("mode", "ban", "ban_last")):
+            if not any(k in g for k in ("mode", "ban", "ban_last", "base")):
                 self.groups.pop(gk, None)
         for k, h in list(self.hush.items()):
             if not isinstance(h, dict) or _num(h.get("until")) <= now:
                 self.hush.pop(k, None)
                 gk, _, uid = k.rpartition("|")
                 out.append(("hush", gk, dict(h if isinstance(h, dict) else {}, uid=uid)))
+        for k, h in list(self.ignore.items()):
+            if not isinstance(h, dict) or _num(h.get("until")) <= now:
+                self.ignore.pop(k, None)
+                gk, _, uid = k.rpartition("|")
+                out.append(("ignore", gk, dict(h if isinstance(h, dict) else {}, uid=uid)))
         if out:
             self.dirty = True
         return out
 
     def groups_with_state(self, now=None):
-        """有状态的群（安静 / 静音 / 禁言 / 有人说了别接他）→ [群]"""
+        """有状态的群（安静 / 静音 / 常驻档 / 禁言 / 有人说了别接他 / 群管让它别理谁）→ [群]"""
         now = self.clock() if now is None else now
         gs = {gk for gk in self.groups if self.mode(gk, now) or self.ban(gk, now)}
         gs |= {k.rpartition("|")[0] for k, h in self.hush.items() if isinstance(h, dict) and _num(h.get("until")) > now}
+        gs |= {k.rpartition("|")[0] for k, h in self.ignore.items() if isinstance(h, dict) and _num(h.get("until")) > now}
         return sorted(gs)

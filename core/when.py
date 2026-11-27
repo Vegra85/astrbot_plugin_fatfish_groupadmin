@@ -270,6 +270,35 @@ def parse_span(text, now_ts, tz=None):
     return None, ""
 
 
+def strip_span(text):
+    """把认得出的时长片段挖掉 → 剩下的字（「退下 30分钟」→「退下 」，「滚去潜水到晚上」→「滚去潜水」）。
+    给自定义说法比整句用（groupadmin-04）；parse_span 本身不改。挖的跟 parse_span 认的是同一批写法：
+    钟点（到 8 点 / 8 点以后）、「到晚上 / 到明天」、「一直 / 以后都」、一刻钟、半天、N 分钟 / 小时 / 天 / 周、「10分」、
+    今晚 / 今天、一会儿。parse_span 不当时长的照样不挖（「一天到晚」「说了半天了」「打 10 分」「安静一点」的「一点」）"""
+    s = str(text or "")
+    if not s:
+        return ""
+    t = _NOT_SPAN.sub(lambda x: "〇" * len(x.group(0)), s)  # 长度不变：下面的位置跟原文对得上
+    cut = [m.span() for m in _CLOCK.finditer(t)]
+    cut += [m.span() for m in _CLOCK_AFTER.finditer(t) if not _is_some(t, m)]
+    cut += [m.span() for m in _TO_PERIOD.finditer(t) if m.group(1) or m.group(2)]
+    for pat in (_FOREVER, _QUARTER, _HALF_DAY, _SCOPE_TONIGHT, _SCOPE_TODAY, _VAGUE):
+        cut += [m.span() for m in pat.finditer(t)]
+    for m in _DUR.finditer(t):
+        if cn_num(m.group(1)) is not None and not (m.group(1) == "半" and m.group(3) in ("天", "日")):
+            cut.append(m.span())
+    for m in _DUR_FEN.finditer(t):
+        if t[: m.start()].rstrip()[-1:] not in tuple("打得扣加评考减"):
+            cut.append(m.span())
+    if not cut:
+        return s
+    keep = [True] * len(s)
+    for a, b in cut:
+        for i in range(a, b):
+            keep[i] = False
+    return "".join(c for c, k in zip(s, keep) if k)
+
+
 def clamp_span(sec, default_sec, max_sec, min_sec=60.0):
     """说的时长 → 实际用的秒数：没说用默认；「一直」按上限；太短按 1 分钟；太长按上限"""
     if sec is None:
@@ -294,6 +323,14 @@ def hhmm(ts, now_ts=None, tz=None):
     if d == -1:
         return "昨天 " + t.strftime("%H:%M")
     return t.strftime("%m-%d %H:%M")
+
+
+def mmdd(ts, tz=None):
+    """时间戳 → 「11-27」（常驻档写「几月几号设的」用）；认不出 → 「?」"""
+    try:
+        return datetime.fromtimestamp(float(ts), tz).strftime("%m-%d")
+    except Exception:  # noqa: BLE001
+        return "?"
 
 
 def span_text(sec):

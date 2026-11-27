@@ -8,16 +8,27 @@
   - 转述别人的话（「他刚说让你闭嘴」）、开玩笑（「别说了笑死我了」）、「我手机静音了」「谁把小王禁言了？」→ 不算
   - 拿不准的（问句：「？」结尾、「…吗」、「谁…了」；又让安静又让恢复）→ sure=False，配置开了才问一次模型
   - v0.1.1：先认「解除」再认「安静」（「取消安静」「不用再安静了」是解除，以前被认成再安静一次），见下面 _lift
+  - 群里自己的叫法（配置里填的自定义说法，groupadmin-04）：拿掉名字之后、按结构认之前先比整句，见 CustomWords；
+    不给（custom=None，默认）= 老样子，一条不变
+  - 群管让它别理某个群友（groupadmin-C3，others=True 才认；默认 False = 老样子）：「@它 别理他 @老王」→ hush_other，
+    「可以理他了 @老王」→ unhush_other。四样同时满足才算：说话的是群管、冲它说、这条 @ 了别人、话是这几种说法；
+    问句、转述、玩笑、「你们 / 大家」、「他开玩笑的 / 别当真」这种只说这一次的 → 不设。普通群友说「别理他」什么都不改
 「谁算管理员」由调用的地方按 QQ 身份和配置算好传进来（嘴上说「我是管理」不算）。
+Verdict.words：群管冲它说、话里认出了让它安静 / 静音 / 恢复（admin_words 的 quiet / mute / restore / mixed / later，
+或者自定义说法的方向）时带上 —— 最后没改状态（拿不准、说的是别人……），main.py 靠它告诉模型「这句没被当成命令」（groupadmin-C5）。
+别的情况是 None；kind / sure / why 跟以前一样。
 """
 
 import re
 from collections import namedtuple
 
-Verdict = namedtuple("Verdict", "kind sure why")
+from .when import strip_span
+
+Verdict = namedtuple("Verdict", "kind sure why words", defaults=(None,))
 NONE = Verdict(None, True, "")
 
 QUIET_NAME = {"quiet": "安静", "mute": "静音"}
+KIND_NAME = {"quiet": "安静", "mute": "静音", "restore": "恢复"}
 
 # ───────── 解除（v0.1.1：先认「解除」再认「安静」）─────────
 # v0.1.0 只认「别安静 / 不用安静」这种紧挨着的写法：「取消安静」「结束安静」「不用再安静了」对不上，剩下的「安静」被认成再安静一次。
@@ -268,6 +279,64 @@ SELF_ON = re.compile(
 )
 
 
+# 群管让它别理某个群友（groupadmin-C3）：「别理他 / 别接他的话 / 不用理他 / 别回他 / 别搭理他」/「可以理他了 / 可以回他了」。
+# 目标由调用的地方从 @ 段拿（只认 QQ 号，不认名字）；这里只认说法
+_HIM = r"(?:他|她)(?:们|俩)?"
+HUSH_OTHER = re.compile(
+    r"(?:别|不要|不用|不必|不许|不准|不能|甭|莫|勿)\s*(?:再)?\s*(?:理|搭理|理会|理睬|接|回|回复|回应|管|cue)\s*" + _HIM
+    + r"(?:的话|的消息|话)?(?!的(?!话|消息))"  # 「别理他的朋友」不算
+    r"|(?:别|不要)\s*(?:跟|和|对)\s*" + _HIM + r"\s*(?:说话|聊天|聊|讲话|搭话)"
+    r"|无视\s*" + _HIM,
+    re.I,
+)
+UNHUSH_OTHER = re.compile(
+    r"(?<![不别没])(?:可以|能|又可以|又能|继续|恢复|重新)\s*(?:理|搭理|理会|接|回|回复)\s*" + _HIM + r"(?:的话)?"
+    + r"|(?:别|不要|不用)\s*(?:再)?\s*不理\s*" + _HIM
+    + r"|理理\s*" + _HIM,
+    re.I,
+)
+_OTHER_ASK = re.compile(r"为什么|为啥|干嘛|干吗|凭什么|要不要|该不该|用不用")  # 「为什么别理他」「要不要别理他」：在问
+_OTHER_PLURAL = re.compile(r"你们|大家|各位|诸位|所有人|全体")  # 「大家别理他」：拿不准包不包括它
+# 只说这一次的（「别理他，他开玩笑的」「这条别回他」）：不是让它这段时间都别理
+_OTHER_ONCE = re.compile(
+    r"开玩笑|开个玩笑|玩笑话|逗你|闹着玩|随便说说|别当真|不用当真|别在意|不用在意|别往心里去|别放在心上|这句|这条|这一条|这个问题"
+)
+
+
+def _other_verdict(t, at_names=()):
+    """群管冲它说、这条 @ 了别人、整句没有让它安静 / 恢复的说法以后：是不是让它别理 / 又理被 @ 的那个人 →
+    Verdict（不是这几种说法 → None）。at_names：被 @ 的人的名字（从字里拿掉再认：名字里的「?」「哈哈」不算数）。
+    没改的那几种带着 words（hush_other / unhush_other），调用的地方据此告诉模型「这句没被当成命令」"""
+    s = str(t or "")
+    for n in at_names or ():
+        n = str(n or "").strip()
+        if n:
+            s = s.replace("@" + n, " ")
+    on, off = UNHUSH_OTHER.search(s), HUSH_OTHER.search(s)
+    if not (on or off):
+        return None
+    kind = "unhush_other" if on else "hush_other"
+    if on and off:
+        return Verdict(None, True, "又像让它别理他又像让它理他（拿不准）", kind)
+    m = on or off
+    k = m.start()
+    while k > 0 and s[k - 1] not in _SEP:
+        k -= 1
+    # 问句：「别理他了吗？」是在问；「别理他好吗？」是客气的命令；「可以理他了吗」的「可以」是这个说法自己的，不算客气
+    asked = bool(QUESTION.search(s)) and not POLITE.search(s[: m.start()] + s[m.end():])
+    if REPORT.search(s[: m.start()]):  # 「他刚说别理他」；「别理他，他说话太难听」后面的「他说」不算转述
+        return Verdict(None, True, "转述别人的话", kind)
+    if JOKE.search(s):
+        return Verdict(None, True, "开玩笑的语气", kind)
+    if _OTHER_ONCE.search(s):
+        return Verdict(None, True, "像是只说这一次（不设）", kind)
+    if asked or _OTHER_ASK.search(s):
+        return Verdict(None, True, "问句（不改）", kind)
+    if _OTHER_PLURAL.search(s[k: m.start()]):
+        return Verdict(None, True, "说的是「你们 / 大家」（拿不准包不包括它）", kind)
+    return Verdict(kind, True, "让它别理他" if kind == "hush_other" else "让它又可以理他", kind)
+
+
 def _mask(text, pat):
     """把匹配到的地方换成占位（后面的查找就看不到它们了）→ (换完的字, 有没有匹配到)"""
     hit = [False]
@@ -301,27 +370,37 @@ def admin_words(text):
 
 
 def recognize(text, admin=False, addressed=False, direct=False, at_other=False,
-              restricted=False, recent=False, hushed=False, names=()):
-    """这句话要不要改状态 → Verdict(kind, sure, why)
+              restricted=False, recent=False, hushed=False, names=(), custom=None, others=False, at_names=()):
+    """这句话要不要改状态 → Verdict(kind, sure, why, words)
 
     text：这条消息的字（去掉了 @ 它那一段）
     admin：说话的人算不算管理员（调用的地方按 QQ 身份 + 配置算）
-    addressed：冲着它说的（@ 它 / 引用它 / 叫它名字）；direct：@ 它 / 引用它（不只是叫名字）
+    addressed：冲着它说的（@ 它 / 引用它 / 叫它名字 / 唤醒词）；direct：@ 它 / 引用它 / 唤醒词（不只是叫名字）
     at_other：@ 了别人；restricted：这个群现在在安静 / 静音；recent：它刚回过这个人；hushed：这个人说过别接他的话
     names：它的名字（v0.1.1：先从话里拿掉，「小鱼恢复」的「恢复」才在主干上）
-    kind：quiet / mute / restore / self_off / self_on / not_admin / None；sure=False = 拿不准"""
-    t = str(text or "")
+    custom：群里自己的叫法（CustomWords，或者 {"quiet": [...], "mute": [...], "restore": [...]}）；None = 不比（老样子）
+    others：认不认「群管让它别理 / 又理某个群友」（groupadmin-C3）；False（默认）= 老样子。at_names：被 @ 的人的名字
+    kind：quiet / mute / restore / self_off / self_on / not_admin / hush_other / unhush_other / None；sure=False = 拿不准"""
+    t = raw = str(text or "")
     for n in names or ():
         n = str(n or "").strip()
         if len(n) >= 2:
             t = re.sub(re.escape(n), " ", t, flags=re.I)
-    t = t.strip()
+    t, raw = t.strip(), raw.strip()
     if not t:
         return NONE
     if NOT_ME.search(t):
         return Verdict(None, True, "不是在说它")
     # @ 了别人、只叫了它的名字：多半是在跟那个人说
     talking_to_it = addressed and not (at_other and not direct)
+    if custom is not None:
+        cw = custom if isinstance(custom, CustomWords) else CustomWords(custom)
+        # 拿掉名字以后比；说法里本来就带着它的名字的（「小鱼下班」）拿原句比
+        hit = cw.match(t) or (cw.match(raw) if raw != t else None)
+        if hit:  # 整句就是群里自己的叫法：以它为准（跟内置说法方向相反也一样），不再按结构认
+            v = _custom_verdict(t, hit, admin, talking_to_it, restricted)
+            if v is not None:
+                return v
     # 「别吵我」「别跟我说话」是在管他自己：先挖掉，剩下的才看是不是让它安静
     self_off, self_on = SELF_OFF.search(t), SELF_ON.search(t)
     rest, _ = _mask(t, SELF_OFF)
@@ -330,11 +409,19 @@ def recognize(text, admin=False, addressed=False, direct=False, at_other=False,
     # 「可以安静点吗」是客气的命令；「可以说话了吗」的「可以」是恢复那个说法自己的，不算客气 → 挖掉再看
     asked = bool(QUESTION.search(t)) and not POLITE.search(_lift(rest)[0])
 
+    # 群管让它别理 / 又理被 @ 的那个群友（groupadmin-C3）：要冲它说（@ 了别人、只叫了它名字的不算）、整句没有让它安静 / 恢复的说法
+    # （「闭嘴，别理他 @老王」照旧按静音认）、不是在说他自己的「别理我 / 可以理我了」
+    if others and admin and at_other and talking_to_it and words is None and not self_off and not self_on:
+        ov = _other_verdict(t, at_names)
+        if ov is not None:
+            return ov
+
     # 群管让它安静 / 静音 / 恢复（群管说「别理我」只管他自己，下面再看）
+    admin_v = None
     if words and talking_to_it and admin:
-        v = _admin_verdict(rest, words, restricted, asked, at_other)
-        if v.kind or not v.sure:
-            return v
+        admin_v = _admin_verdict(rest, words, restricted, asked, at_other)._replace(words=words)
+        if admin_v.kind or not admin_v.sure:
+            return admin_v
     # 群友只管自己：冲着它说，或者它刚回过他（不是在 @ 别人）
     to_it = talking_to_it or (recent and not at_other)
     if self_on:
@@ -358,6 +445,8 @@ def recognize(text, admin=False, addressed=False, direct=False, at_other=False,
         v = _admin_verdict(rest, words, restricted, asked)
         if v.kind and v.sure:
             return Verdict("not_admin", True, "不是群主 / 管理员，让它恢复不算")
+    if admin_v is not None:
+        return admin_v  # 群管冲它说、认出了说法，但说的是别人 / 他自己 / 转述 / 玩笑 / 本来就没在安静：不改（带着原因和 words）
     return NONE
 
 
@@ -385,6 +474,138 @@ def _admin_verdict(t, words, restricted, asked, at_other=False):
         return Verdict(words, False, "问句（拿不准是不是命令）")
     why = {"quiet": "让它安静", "mute": "让它静音", "restore": "让它恢复"}[words]
     return Verdict(words, True, why)
+
+
+# ───────── 群里自己的叫法（配置里填的自定义说法，groupadmin-04）─────────
+# 只比整句：去掉标点、空白、表情和句末的语气字（吧 / 了 / 啊 / 呀 / 哈 / 啦）以后，等于某个说法；或者把时长挖掉以后等于
+# （「退下 30分钟」）。不做子串：「我也想退下了」「他退下了吗」不算。少于 2 个字的说法不认（太容易误认）
+_CW_PUNCT = re.compile(r"[\s\W_]+")  # 汉字、字母、数字之外的都算标点（含表情）
+CUSTOM_TAIL = "吧了啊呀哈啦"
+CUSTOM_KINDS = ("quiet", "mute", "restore")
+CUSTOM_SLACK = 40  # 整句比说法长这么多以上：时长再长也挖不成它，直接不比（几千字的怪话不白算）
+
+
+def _cw_key(s):
+    return _CW_PUNCT.sub("", str(s or "")).lower()
+
+
+def _cw_tails(s):
+    """「退下吧吧」→「退下吧吧」「退下吧」「退下」：句末的语气字一个一个去掉（说法自己带的语气字也比得上）"""
+    out = [s]
+    while s and s[-1] in CUSTOM_TAIL:
+        s = s[:-1]
+        if s:
+            out.append(s)
+    return out
+
+
+class CustomWords:
+    """配置里填的说法 → 整句比对。words：{"quiet": [...], "mute": [...], "restore": [...]}。
+    两边都不算句末的语气字：填了「上班了」，说「上班」「上班啦」也算（去掉语气字以后还得有 2 个字：填「滚吧」不会认「滚」）。
+    同一句填进了两个方向（安静和恢复都有「退下」）→ 两边都不认（拿不准就不改），skipped 里写着；
+    少于 2 个字（去掉标点以后）的也跳过。shown：生效的说法（/说了算 的帮助里列），按方向分"""
+
+    def __init__(self, words=None):
+        words = words if isinstance(words, dict) else {}
+        prim, first, both, self.skipped = {}, {}, set(), []
+        for kind in CUSTOM_KINDS:
+            src = words.get(kind) or ()
+            for w in [src] if isinstance(src, str) else src:
+                raw = re.sub(r"\s+", " ", str(w or "")).strip()
+                key = _cw_key(raw)
+                if not raw:
+                    continue
+                if len(key) < 2:
+                    self.skipped.append((raw, "少于 2 个字"))
+                    continue
+                if key in prim and prim[key] != kind:
+                    both.add(key)
+                    self.skipped.append((raw, f"同时填在了「{KIND_NAME[prim[key]]}」和「{KIND_NAME[kind]}」里，两边都不认"))
+                    continue
+                if key not in prim:
+                    prim[key], first[key] = kind, raw
+        for key in both:
+            prim.pop(key, None)
+            first.pop(key, None)
+        table, var, bad = dict(prim), {}, set()
+        for key, kind in prim.items():  # 说法自己句末带语气字的：去掉以后的那一句也认（还得有 2 个字、不跟别的说法撞）
+            for v in _cw_tails(key)[1:]:
+                if len(v) < 2 or v in prim:
+                    continue
+                if v in var and var[v] != kind:
+                    bad.add(v)
+                else:
+                    var[v] = kind
+        table.update((v, k) for v, k in var.items() if v not in bad)
+        self.table, self._prim = table, prim
+        self.shown = {k: [first[key] for key, kd in prim.items() if kd == k] for k in CUSTOM_KINDS}
+        self.maxlen = max((len(k) for k in table), default=0)
+
+    def __bool__(self):
+        return bool(self.table)
+
+    def match(self, text):
+        """这句整句就是某个说法 → "quiet" / "mute" / "restore"；不是 → None"""
+        if not self.table:
+            return None
+        s = str(text or "")
+        a = _cw_key(s)
+        if not a or len(a) > self.maxlen + CUSTOM_SLACK:
+            return None
+        for c in _cw_tails(a):
+            if c in self.table:
+                return self.table[c]
+        b = _cw_key(strip_span(s))  # 「退下 30分钟」「滚去潜水到晚上」：时长挖掉再比（时长照样交给 parse_span 认）
+        if b and b != a:
+            for c in _cw_tails(b):
+                if c in self.table:
+                    return self.table[c]
+        return None
+
+    def conflicts(self):
+        """跟内置说法方向相反的自定义说法（体检里提示：以自定义为准）→ [(说法, 填在哪一类, 内置认成哪一类)]。
+        安静、静音算同一个方向；内置认成「拿不准」（mixed）的也列出来；
+        本来是群友的「别接我的话 / 可以理我了」的 → "self"（群管说按自定义认，群友说照旧按他自己的那件事认）"""
+        out = []
+        for key, kind in self._prim.items():
+            raw = next((w for w in self.shown[kind] if _cw_key(w) == key), key)
+            if SELF_OFF.search(raw) or SELF_ON.search(raw):
+                out.append((raw, kind, "self"))
+                continue
+            built = admin_words(raw)
+            if built is None or built == "later":
+                continue
+            if built == "mixed" or (built == "restore") != (kind == "restore"):
+                out.append((raw, kind, built))
+        return out
+
+
+def _custom_verdict(t, kind, admin, talking_to_it, restricted):
+    """整句是自定义说法以后：照内置那几道先挡（没冲它说、转述、玩笑、问句、本来就没在安静），权限照样按身份。
+    群友说的这句本来是他自己的「别接我的话 / 可以理我了」（说法填成了「别理我」）→ None：照内置认（群友的这件事不被盖掉）"""
+    if not admin and (SELF_OFF.search(t) or SELF_ON.search(t)):
+        return None
+    if not talking_to_it:
+        return Verdict(None, True, "没冲着它说")
+    asked = bool(QUESTION.search(t)) and not POLITE.search(t)
+    joke = kind in ("quiet", "mute") and bool(JOKE.search(t))
+    if not admin:
+        if REPORT.search(t) or joke or asked:
+            return NONE
+        if kind in ("quiet", "mute"):
+            return Verdict("not_admin", True, f"不是群主 / 管理员，让它{QUIET_NAME[kind]}不算")
+        if restricted:
+            return Verdict("not_admin", True, "不是群主 / 管理员，让它恢复不算")
+        return NONE
+    if REPORT.search(t):
+        return Verdict(None, True, "转述别人的话", kind)
+    if joke:
+        return Verdict(None, True, "开玩笑的语气", kind)
+    if kind == "restore" and not restricted:
+        return Verdict(None, True, "这个群本来就没在安静", kind)
+    if asked:
+        return Verdict(kind, False, "问句（拿不准是不是命令）", kind)
+    return Verdict(kind, True, f"自定义说法：让它{KIND_NAME[kind]}", kind)
 
 
 def names_called(text, names):
