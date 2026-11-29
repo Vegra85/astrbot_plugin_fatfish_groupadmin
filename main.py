@@ -79,7 +79,7 @@
   拦下的按天、按群、按原因记数（core/counts.py，存档的 counts 一节），/说了算 里有「今天拦下：…」。只记本来会去叫模型的那几条
   （入口闸门：@ / 引用 / 唤醒词、已经唤醒的、唤醒事件；没找它的闲聊不算），攒在内存里，最多每分钟并进存档一次。
 隐私（统一做法一.2，打码用 fishkit）：日志、存档里的「最近发生的」、面板、群里和私聊的指令回复、系统提示里，
-  群号写成「群#k3fa」、QQ 号写成「人#9c1e」（加盐编号，9 个插件共用一份盐，同一个群在各插件里对得上），名字只留第一个字，
+  群号写成「群#k3fa」、QQ 号写成「人#9c1e」（加盐编号；盐只存在本插件自己的数据目录，同一个群在各插件里编号不一样），名字只留第一个字，
   原话只留前 20 个字（面板 60 个字）；给模型的那段照写名字、不写号码。日志还有一层兜底：5 位以上的数字一律换成「[号]」。
   排障：配置「日志写完整群号和原话」开着时只有日志写原文，30 分钟后自动回到打码（存档、面板、回复照样打码）。
 存档（统一做法一.5，fishkit JsonStore）：plugin_data/…/state.json，带 schema 版本（现在 2）；原子写、写盘放线程里；
@@ -137,7 +137,7 @@ from .core.state import MODE_NAME, RANK, STRICT, UNKNOWN_BAN_SEC, GroupStore
 from .core.when import clamp_span, hhmm, mmdd, parse_span, resolve_tz, span_text
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_groupadmin"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 TAG = "[群管说了算]"
 AIGUARD = "astrbot_plugin_fatfish_aiguard"
 WAIT_PRIORITY = 2_000_000
@@ -326,7 +326,7 @@ class _View:
         return PUB_ROLE.get(s, s) if self.public else s
 
     def g(self, gk):
-        """群（「平台:群号」或者群号）→「群#k3fa」（只用群号算，跟 fishkit 的 where / umo、别的插件对得上）；原文「群 7001」"""
+        """群（「平台:群号」或者群号）→「群#k3fa」（只用群号算，跟 fishkit 的 where / umo 对得上）；原文「群 7001」"""
         gid = str(gk or "").split(":", 1)[-1]
         return f"群 {gid}" if self.raw else self.m.gid(gid, remember=False)
 
@@ -602,7 +602,8 @@ class FatfishGroupAdmin(Star):
             self.data_dir = Path(os.getcwd()) / "data" / "plugin_data" / PLUGIN_NAME
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = self.data_dir / "state.json"
-        # 打码：盐放 plugin_data/fatfish_common（9 个插件共用一份，同一个群在每个插件里编号一样）；写不了退回自己的目录
+        # 打码：盐只存本插件自己的数据目录（插件市场规则：只写 data/plugin_data/<插件名>/；同一个群在各插件里编号不一样）；
+        # 老版本放在 plugin_data/fatfish_common 的那份不读、不删、不迁移
         self.masker = self._make_masker()
         self._seen_u = OrderedDict()  # 这次运行打码显示过的「人#xxxx」→ [QQ 号]（指令里写「人#xxxx」认得出；只在内存里）
         self._people = OrderedDict()  # 「群|QQ」→ 名字：这次运行各群说过话的人（指令里写「人#xxxx」认人、补名字；只在内存里）
@@ -722,7 +723,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 打码 / 日志 ─────────
     def _make_masker(self):
         try:
-            return fk.Masker.from_dir(self.data_dir, shared_dir=self.data_dir.parent / "fatfish_common")
+            return fk.Masker.from_dir(self.data_dir)
         except Exception:  # noqa: BLE001  盐文件读写不了：只在内存里（重启后编号会变，不影响功能）
             return fk.Masker()
 

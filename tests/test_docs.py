@@ -12,7 +12,8 @@
     6 位以上的数字只在「反馈」一节；链接只有作者自己的 GitHub；不再让人「自己把 QQ 号抹掉」
   E i18n（六.3、四.1）：zh-CN / en-US / ja-JP / ru-RU 四个文件、合法 JSON、没有点号键、面板标题 views. 和 pages. 两套都有；
     zh-CN 只写面板标题；en-US 写了 metadata、默认露出来的配置项和 show_advanced，键都在 schema 里
-  F CHANGELOG（七.2）：第一节「## vX.Y.Z（YYYY-MM-DD）」、先一句话再「升级须知」、几块按顺序、「修了」带差距编号；没有 6 位以上的数字
+  F CHANGELOG（七.2）：第一节「## vX.Y.Z（YYYY-MM-DD）」、先一句话再「升级须知」、有的块按顺序（没有的块不写）、「修了」带差距编号；
+    最近一个中版本（vX.Y.0）那一节几块都在；没有 6 位以上的数字
   G 打包（五.1、五.4）：.gitattributes 留着 text=auto、加了 tests/ .github/ docs/ 的 export-ignore；.github/workflows/test.yml 在，
     有四个任务；旁边有 _fishkit 主副本时跟 ci_test.yml 逐字节一样
 """
@@ -269,17 +270,38 @@ top = parts[1] if len(parts) > 1 else ""
 paras = [p.strip() for p in top.split("\n\n")[1:] if p.strip()]
 check(paras and paras[0].startswith("一句话：") and len(paras) > 1 and paras[1].startswith("**升级须知**"),
       "先一句话，紧跟着「升级须知」（默认行为变了的、要用户动手的放最前面）", [p[:20] for p in paras[:2]])
-blocks = re.findall(r"^- \*\*([^*]+)\*\*：", top, re.M)
 order = ["新手", "体检", "面板", "隐私", "花费", "AstrBot 4.30", "修了", "测试"]
+
+
+def blocks_of(sec):
+    return re.findall(r"^- \*\*([^*]+)\*\*：", sec, re.M)
+
+
+def fixed_ok(sec):
+    """「修了」那一块：每条末尾带差距编号、不重复 → (过没过, 条数, 没带编号的 / 编号)"""
+    fixed = sec.split("**修了**", 1)[-1].split("**测试**", 1)[0]
+    ids_ = re.findall(r"groupadmin-(?:\d{2}|C\d)", fixed)
+    fix_lines = [ln.strip() for ln in fixed.splitlines() if ln.strip().startswith("- ")]
+    no_id = [ln[:30] for ln in fix_lines if not re.search(r"（groupadmin-(?:\d{2}|C\d)）$", ln)]
+    return bool(fix_lines and not no_id and len(set(ids_)) == len(ids_) == len(fix_lines)), len(fix_lines), no_id[:3] or ids_
+
+
+# 第一节：七.2「没有的块不写」—— 小版本（vX.Y.Z，Z > 0）只写有的块，有的按顺序；「测试」每次都写
+blocks = blocks_of(top)
 pos = [blocks.index(b) for b in order if b in blocks]
-check(all(b in blocks for b in order) and pos == sorted(pos), "几块都在、按七.2 的顺序：新手、体检、面板、隐私、花费、AstrBot 4.30、修了、测试",
-      blocks)
-fixed = top.split("**修了**", 1)[-1].split("**测试**", 1)[0]
-ids_ = re.findall(r"groupadmin-(?:\d{2}|C\d)", fixed)
-fix_lines = [ln.strip() for ln in fixed.splitlines() if ln.strip().startswith("- ")]
-no_id = [ln[:30] for ln in fix_lines if not re.search(r"（groupadmin-(?:\d{2}|C\d)）$", ln)]
-check(fix_lines and not no_id and len(set(ids_)) == len(ids_) == len(fix_lines),
-      f"「修了」{len(fix_lines)} 条，每条末尾带差距编号（groupadmin-xx），编号不重复", no_id[:3] or ids_)
+check("测试" in blocks and pos == sorted(pos),
+      "第一节有的块按七.2 的顺序（新手、体检、面板、隐私、花费、AstrBot 4.30、修了、测试；没有的块不写），「测试」一定有", blocks)
+if "修了" in blocks:
+    ok_, n_, why_ = fixed_ok(top)
+    check(ok_, f"第一节「修了」{n_} 条，每条末尾带差距编号（groupadmin-xx），编号不重复", why_)
+# 最近一个中版本（vX.Y.0）那一节：这一轮改造的全貌，几块都在（统一做法六.5：原来只查第一节，发小版本以后挪到这里查）
+minor = next((p for p in parts[1:] if re.match(r"v\d+\.\d+\.0（", p)), "")
+mb = blocks_of(minor)
+mpos = [mb.index(b) for b in order if b in mb]
+check(minor and all(b in mb for b in order) and mpos == sorted(mpos),
+      f"最近的中版本（{minor.splitlines()[0].strip() if minor else '没有'}）几块都在、按七.2 的顺序：新手、体检、面板、隐私、花费、AstrBot 4.30、修了、测试", mb)
+ok_, n_, why_ = fixed_ok(minor)
+check(ok_, f"那一节「修了」{n_} 条，每条末尾带差距编号（groupadmin-xx），编号不重复", why_)
 check(not re.search(r"\d{6,}", CHANGELOG), "CHANGELOG 里没有 6 位以上的数字（不贴真实号码）")
 check("{{" not in CHANGELOG and "{{" not in README, "没有没填的占位符")
 

@@ -26,8 +26,8 @@
     spend / doctor 看得到失败次数、停到几点
   V 重启（SIGINT）+ 开流式（provider_settings.streaming_response）：开机日志只有问题行、报「流式输出」开着；
     /说了算 体检 群主看得到（警告写着流式）、群友被拒；回复照常（假模型按 SSE 流式回）；常驻档重启还在；没有 Traceback
-  最后：state.json 带 schema 2、backups/ 有当天的备份；隐私守护（本插件的日志行、面板接口的 JSON、它在群里 / 私聊发的字里，
-    测试用的号码、名字、群名一个都没有）
+  最后：state.json 带 schema 2、backups/ 有当天的备份；盐在本插件目录、data/plugin_data 下没多出别的（没建 fatfish_common）；
+    隐私守护（本插件的日志行、面板接口的 JSON、它在群里 / 私聊发的字里，测试用的号码、名字、群名一个都没有）
 用法：python tests/e2e_features.py [插件目录 默认上一层] [--alone] [--keep]
   需要装了 astrbot 的 Python（astrbot 命令先找 python 旁边的，没有再找 PATH）；aiohttp、pyjwt、websockets 装 astrbot 时都会带上
   只在临时文件夹里跑：模型、QQ 端都是假的，不连外网；端口随机；--alone：没有兄弟插件（本来就不装）
@@ -125,13 +125,20 @@ _MK = []
 
 
 def masker():
+    """插件在自己的数据目录（data/plugin_data/<插件名>/，v0.2.1 起只在这里）建的那份盐 → 同样的 Masker（只读、不建）"""
     if not _MK:
-        for d in (ROOT / "data" / "plugin_data" / "fatfish_common", ROOT / "data" / "plugin_data" / PNAME):
-            p = d / "fishkit_mask_salt.txt"
-            if p.exists() and len(p.read_text(encoding="utf-8").strip()) >= 16:
-                _MK.append(FK.Masker(p.read_text(encoding="utf-8").strip()))
-                break
+        p = ROOT / "data" / "plugin_data" / PNAME / "fishkit_mask_salt.txt"
+        if p.exists() and len(p.read_text(encoding="utf-8").strip()) >= 16:
+            _MK.append(FK.Masker(p.read_text(encoding="utf-8").strip()))
     return _MK[0] if _MK else None
+
+
+PD_BEFORE = []  # 插件起来之前 data/plugin_data 下有什么（跑完比一比：除了本插件目录不许多出别的）
+
+
+def plugin_data_names():
+    d = ROOT / "data" / "plugin_data"
+    return sorted(x.name for x in d.iterdir()) if d.is_dir() else []
 
 
 def G(gid):
@@ -501,6 +508,7 @@ def setup_root():
     cdir.mkdir(parents=True, exist_ok=True)
     (cdir / f"{PNAME}_config.json").write_text(
         json.dumps({"names": [], "use_llm": True, "extra_quiet_words": ["退下"]}, ensure_ascii=False), encoding="utf-8")
+    PD_BEFORE[:] = plugin_data_names()
 
 
 def edit_json(path, fn):
@@ -978,6 +986,10 @@ async def main():
         bdir = sf.parent / "backups"
         baks = sorted(p.name for p in bdir.glob("state.bak-*.json")) if bdir.exists() else []
         check(any(b.startswith(f"state.bak-{d}") for b in baks for d in {bj_day(), bj_day(T0)}), "backups/ 里有当天的备份", baks)
+        extra = sorted(set(plugin_data_names()) - set(PD_BEFORE) - {PNAME})
+        check(PNAME in plugin_data_names() and not extra and not (ROOT / "data" / "plugin_data" / "fatfish_common").exists()
+              and (sf.parent / "fishkit_mask_salt.txt").is_file(),
+              "两次开机跑完：盐在本插件目录里；data/plugin_data 下除了本插件目录没多出别的（没建 fatfish_common）", (PD_BEFORE, plugin_data_names()))
         await state()
         await api_get("doctor")
         await api_get("spend")

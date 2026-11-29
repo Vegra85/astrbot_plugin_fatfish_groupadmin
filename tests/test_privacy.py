@@ -13,6 +13,8 @@
   E 老存档里带原号、原名的「最近发生的」：读进来就打码、马上写回盘上；再读一次不变（幂等）；功能要用的状态不动
   F 日志兜底：装在本插件的 logger 上（不装在全局 logger 上）、terminate 时摘掉；假 logger（什么属性都是函数）、没有 logger 都不报错
   G 只认 QQ 给的身份：不是 OneBot 原始消息（没有 post_type）写的 role 不算；名片改成「群主」的普通群友不算
+  S 盐只存本插件目录（v0.2.1，插件市场规则）：老版本留下的 plugin_data/fatfish_common 那份盐不读、不删、不改；
+    目录写不了 → 盐只在内存里，不往别的目录退
   H 文件里不出现 6 位以上的数字（README 只放行「反馈」一节里作者定的公开反馈群号）；面板页只用 ref
 号码都是编的（5 位以内），名字也是编的。
 """
@@ -375,9 +377,11 @@ async def flow_a():
     check(model and all(x.temp for x in model), "给模型的段放本轮临时段（mark_as_temp）", len(model))
     check(any("群主「阿木」" in t for t in texts) and any("「小橙」" in t for t in texts), "给模型的段：名字照写", texts[:2])
     check(not leaks(texts, words=[GID, GID2]), "给模型的段：没有号码、群号", leaks(texts, words=[GID, GID2])[:2])
-    salt = TMP / "a" / "fatfish_common" / "fishkit_mask_salt.txt"
+    salt = TMP / "a" / M.PLUGIN_NAME / "fishkit_mask_salt.txt"
     p2 = M.FatfishGroupAdmin(Ctx(), {})
-    check(salt.exists() and p2.masker.gid(GID) == g1, "盐在 plugin_data/fatfish_common（9 个插件共用）；重启后编号不变", salt)
+    check(salt.exists() and p2.masker.gid(GID) == g1, "盐在本插件自己的数据目录（plugin_data/<插件名>/）；重启后编号不变", salt)
+    left = sorted(x.name for x in (TMP / "a").iterdir())
+    check(left == [M.PLUGIN_NAME], "走完一遍：plugin_data 下只有本插件自己的目录（没建 fatfish_common 或别的）", left)
 
 
 async def flow_b():
@@ -616,8 +620,48 @@ def static_checks():
           "配置「日志写完整群号和原话」：开关、默认关、hint 不超过 120 字", lr)
 
 
+async def flow_s():
+    print("\n[S 盐只存本插件目录：老的 fatfish_common 那份不读、不删、不改]")
+    DATA[0] = TMP / "s"
+    old = DATA[0] / "fatfish_common" / "fishkit_mask_salt.txt"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old_salt = "oldsharedsaltfromvzerotwozero"
+    old.write_text(old_salt, encoding="utf-8")
+    p = M.FatfishGroupAdmin(Ctx(), {})
+    mine = DATA[0] / M.PLUGIN_NAME / "fishkit_mask_salt.txt"
+    got = mine.read_text(encoding="utf-8").strip() if mine.exists() else ""
+    check(len(got) >= 16 and got != old_salt and p.masker.salt == got.encode("utf-8"),
+          "装过老版本的：插件在自己的目录新建一份盐，不读 fatfish_common 那份", (bool(got), p.masker.ephemeral))
+    check(old.exists() and old.read_text(encoding="utf-8") == old_salt and sorted(x.name for x in old.parent.iterdir()) == [old.name],
+          "fatfish_common 那份原样留着（不删、不改、不往里加东西）", sorted(x.name for x in old.parent.iterdir()) if old.parent.exists() else "没了")
+    p2 = M.FatfishGroupAdmin(Ctx(), {})
+    check(p2.masker.salt == p.masker.salt and p2.masker.gid(GID) == p.masker.gid(GID), "重启以后读的还是自己目录里那份（编号不变）")
+    check(sorted(x.name for x in DATA[0].iterdir()) == sorted(["fatfish_common", M.PLUGIN_NAME]),
+          "plugin_data 下除了本插件目录没有新建别的", sorted(x.name for x in DATA[0].iterdir()))
+    src = (ROOT / "main.py").read_text(encoding="utf-8")
+    check("shared_dir" not in src and "fatfish_common\"" not in src and "data_dir.parent" not in src,
+          "main.py 不再给 from_dir 传 shared_dir、不拼 data_dir.parent（只用本插件的数据目录）")
+    # 盐文件读写不了（from_dir 抛错）：退回只在内存里的盐，不往别的目录退，插件照样起得来
+    real = M.fk.Masker.from_dir
+
+    def boom(*a, **k):
+        raise PermissionError("read-only")
+
+    M.fk.Masker.from_dir = boom
+    try:
+        DATA[0] = TMP / "s2"
+        p3 = M.FatfishGroupAdmin(Ctx(), {})
+        check(p3.masker.ephemeral and re.fullmatch(r"群#[a-z2-7]{4}", p3.masker.gid(GID)),
+              "盐文件读写不了：只在内存里（重启后编号会变，不影响功能）", p3.masker.gid(GID))
+    finally:
+        M.fk.Masker.from_dir = real
+    check(sorted(x.name for x in (TMP / "s2").iterdir()) == [M.PLUGIN_NAME], "那时也只建了本插件的目录",
+          sorted(x.name for x in (TMP / "s2").iterdir()))
+
+
 async def main():
     await flow_a()
+    await flow_s()
     await flow_b()
     await flow_c()
     await flow_d()

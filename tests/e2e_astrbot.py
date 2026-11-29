@@ -21,6 +21,7 @@
   H 只重载本插件以后（WebUI 保存本插件配置就会这样）：群主不 @、叫名字「小鱼 可以说话了」照样恢复，请求里带着刚改了什么
     （入口排在 AstrBot 自带「主动回复」前面；以前重载以后它先跑、request_llm 被按安静拦掉，这句的恢复跑不到）
   F 私聊 /说了算：普通人只看到自己的，AstrBot 管理员看得到各个群；存档在 plugin_data（schema 2、hush 的键照旧「群|QQ」、backups/ 有当天的备份）；
+    盐只在本插件目录（当它从 v0.2.0 升上来：fatfish_common 里那份老盐不读、不删、不改），data/plugin_data 下没多出别的；
     开机日志只有问题行；整个过程没有 Traceback（AstrBot 主动回复被拦时它自己打的 GeneratorExit 不算）；
     隐私守护：本插件的日志行、面板接口（state / doctor / spend / action）的 JSON、它在群里 / 私聊发的字（含体检回复）里，
     测试用的号码、名字、群名一个都没有（带原号的 reveal 那次除外）
@@ -106,15 +107,22 @@ _MK = []
 
 
 def masker():
-    """插件起来以后建的那份盐（data/plugin_data/fatfish_common/，写不了退回插件自己的目录）→ 同样的 Masker。
-    只读盐文件、不建（建了就跟插件的对不上）"""
+    """插件起来以后在自己的数据目录（data/plugin_data/<插件名>/，v0.2.1 起只在这里）建的那份盐 → 同样的 Masker。
+    只读盐文件、不建（建了就跟插件的对不上）；不看 fatfish_common（那是老版本的，插件不读）"""
     if not _MK:
-        for d in (ROOT / "data" / "plugin_data" / "fatfish_common", ROOT / "data" / "plugin_data" / PNAME):
-            p = d / "fishkit_mask_salt.txt"
-            if p.exists() and len(p.read_text(encoding="utf-8").strip()) >= 16:
-                _MK.append(FK.Masker(p.read_text(encoding="utf-8").strip()))
-                break
+        p = ROOT / "data" / "plugin_data" / PNAME / "fishkit_mask_salt.txt"
+        if p.exists() and len(p.read_text(encoding="utf-8").strip()) >= 16:
+            _MK.append(FK.Masker(p.read_text(encoding="utf-8").strip()))
     return _MK[0] if _MK else None
+
+
+OLD_SALT = "oldsharedsaltfromvzerotwozero"  # 装过 v0.2.0 的人 plugin_data/fatfish_common 里留着的那份（测试里编的）
+PD_BEFORE = []  # 插件起来之前 data/plugin_data 下有什么（跑完比一比：除了本插件目录不许多出别的）
+
+
+def plugin_data_names():
+    d = ROOT / "data" / "plugin_data"
+    return sorted(x.name for x in d.iterdir()) if d.is_dir() else []
 
 
 def G(gid):
@@ -370,6 +378,11 @@ def setup_root():
     cdir = ROOT / "data" / "config"
     cdir.mkdir(parents=True, exist_ok=True)
     (cdir / f"{PNAME}_config.json").write_text(json.dumps({"names": ["小鱼"], "use_llm": True}, ensure_ascii=False), encoding="utf-8")
+    # 当它是从 v0.2.0 升上来的：老版本的共用盐还在 plugin_data/fatfish_common（新版本不读、不删、不改）
+    old = ROOT / "data" / "plugin_data" / "fatfish_common" / "fishkit_mask_salt.txt"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text(OLD_SALT, encoding="utf-8")
+    PD_BEFORE[:] = plugin_data_names()
 
 
 def log_text():
@@ -742,6 +755,15 @@ async def main():
         baks = sorted(p.name for p in bdir.glob("state.bak-*.json")) if bdir.exists() else []
         check(any(b.startswith(f"state.bak-{d}") for b in baks for d in {bj_day(), bj_day(T0)}),
               "backups/ 里有当天的备份（每天第一次写之前留一份，按 AstrBot 的时区）", baks)
+        old = ROOT / "data" / "plugin_data" / "fatfish_common" / "fishkit_mask_salt.txt"
+        mk = masker()
+        check(mk is not None and mk.salt != OLD_SALT.encode("utf-8") and old.exists() and old.read_text(encoding="utf-8") == OLD_SALT
+              and sorted(x.name for x in old.parent.iterdir()) == [old.name],
+              "盐只在本插件自己的目录：老版本留下的 fatfish_common 那份没读（编号按自己那份算）、没删、没改、没往里加东西",
+              sorted(x.name for x in old.parent.iterdir()) if old.parent.exists() else "fatfish_common 没了")
+        extra = sorted(set(plugin_data_names()) - set(PD_BEFORE) - {PNAME})
+        check(PNAME in plugin_data_names() and not extra, "跑完以后 data/plugin_data 下除了本插件目录，没多出别的目录或文件",
+              (PD_BEFORE, plugin_data_names()))
         lines, badb = boot_doctor_ok(log_text())
         check(lines and not badb and any("体检（平台加载完）：" in ln for ln in lines),
               f"开机日志只有问题行：开机、平台加载完那两次体检的 {len(lines)} 行都是【错误】/【警告】或者一行汇总", badb[:3] or lines[:3])
