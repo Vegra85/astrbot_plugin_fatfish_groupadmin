@@ -4,10 +4,11 @@
 
   A 每条规则触发 / 不触发各一例（core/checkup.py 是纯函数：直接喂「事实」）
   B run_all：单项抛异常 → skip「这一项查不了」，不影响别的项；某一样事实读不出（Err）→ 用到它的那几项变 skip
-  C to_chat / to_log / summary_line：最多 6 条、错误在前、「还有 N 条」、没有 emoji、没有 5 位以上的数字；to_log 只出问题行 + 一行汇总
+  C 汇总、public、faq：四级各几项；体检交给 fishkit 1.2.0 的 check_chat / check_status_line / check_log 以后，提示只数个数、
+    号码打掉、要处理 / 建议带 README 常见问题里那一条（逐字的格式在 test_fishkit 里测）
   D 每个 plugin: 引用在 _conf_schema.json 里真有、中文名一字不差；指向高级项的写了「先打开「显示高级项」」；astrbot: 引用都有位置
   E 让路表每一行字段齐全；「哪里不对」表第一行「装了没反应」、最后一行指向体检；README 用的两张 Markdown 表
-  F 数字配置的范围跟 main.py 里 self._c(键, 默认, 最小, 最大) 夹的一样；enabled 的 hint 指向 /说了算 体检
+  F 数字配置的范围跟 main.py 里 self._c(键, 默认, 最小, 最大) 夹的一样；「第一次用」的 ‼️ 在默认露出的第一项（十.3）
   G 走真 main.py：/说了算 体检 的权限 —— AstrBot 管理员私聊看全部；群主 / 群管理员只看 global 和本群；普通群友、别家 AI 被拒
   H 同一个群 30 秒只回一次（不回的那次也不让 AstrBot 交给模型）；结果缓存 60 秒；/说了算 头一行有体检汇总
   I 开机只记问题行 + 一行汇总；冷启动时平台还没加载 → 那一项「查不了」，平台加载完再跑一次；让路表从 get_all_stars 认、装卸插件时作废；
@@ -101,7 +102,8 @@ def base(**over):
         "store": {"health": "", "last_write_hm": "14:30", "last_write_ago": 120},
         "tz": {"name": "Asia/Shanghai", "zoneinfo_ok": True, "doctor": ""},
         "profiles": [{"name": "默认", "cfg": {"provider_settings": {"streaming_response": False},
-                                             "platform_settings": {"unique_session": False}, "admins_id": [ASTR]}}],
+                                             "platform_settings": {"unique_session": False}, "admins_id": [ASTR],
+                                             "provider_ltm_settings": {"active_reply": {"enable": True}}}}],
         "stream_seen": 0,
         "yields": [],
         "angel": {"words": None},
@@ -151,7 +153,7 @@ def st(rep, iid):
     x = one(rep, iid)
     if x is None:
         return None
-    return "tip" if x["status"] == "ok" and x.get("tip") else x["status"]
+    return CK.level(x)
 
 
 ITEMS = []  # A 段跑出来的每一项（D 段拿去对引用）
@@ -170,9 +172,26 @@ def section_a():
     print("[A 每条规则：触发 / 不触发]")
     r = got(run())
     s = r["summary"]
-    check(s["error"] == 0 and s["warn"] == 0 and s["tip"] == 0 and s["ok"] > 15,
-          f"一切正常的那份：没有错误、警告、提示（{s['ok']} 项正常、{s['skip']} 项查不了）",
-          [(x["id"], x["status"], x["title"]) for x in r["items"] if x["status"] != "ok" or x.get("tip")])
+    check(set(s) == {"error", "warn", "info", "ok", "skip"} and s["error"] == 0 and s["warn"] == 0 and s["info"] == 0 and s["ok"] > 15,
+          f"一切正常的那份：没有要处理、建议、提示（{s['ok']} 项正常、{s['skip']} 项查不了）",
+          [(x["id"], x["status"], x["title"]) for x in r["items"] if x["status"] != "ok"])
+    # 全新安装（十.1）：AstrBot 出厂设置（管理员 ID 只有 astrbot、主动回复关着）+ 插件默认配置、没装别的鱼力max 插件
+    fresh = base(config={"names": []}, profiles=[{"name": "默认", "cfg": {"admins_id": ["astrbot"]}}],
+                 family={"aiguard": {"installed": False}, "alive": {"installed": False}, "catchup": {"installed": False}})
+    r = got(CK.run_all(fresh))
+    infos = sorted(x["id"] for x in r["items"] if x["status"] == "info")
+    check(r["summary"]["error"] == 0 and r["summary"]["warn"] == 0 and infos == ["astrbot.admins", "family.aiguard", "own.alone"],
+          "全新安装（AstrBot 出厂设置 + 插件默认配置）：没有要处理、建议（状态条是绿的）；三条提示：管理员 ID 里没有 QQ 号、没装认 AI、单装时「安静」看不出变化",
+          [(x["id"], x["status"]) for x in r["items"] if x["status"] not in ("ok", "skip")])
+    x = one(r, "own.alone")
+    check(x and x["now"] == CK.ALONE_NOW and "现在没有会让它主动开口的东西（AstrBot 的主动回复关着、没装活人感）" in x["now"]
+          and x["ref"] == "astrbot:provider_ltm_settings.active_reply.enable" and "活人感" in x["fix"],
+          "单装提示（十.4）：那句话照写，指向 AstrBot 的「主动回复」", x)
+    r2 = CK.run_all(dict(fresh, family=dict(fresh["family"], alive={"installed": True, "version": "v0.7.0", "talks": None})))
+    r3 = CK.run_all(dict(fresh, profiles=[prof("默认"), prof("别的", provider_ltm_settings={"active_reply": {"enable": True}})]))
+    check(one(r2, "own.alone") is None and one(r3, "own.alone") is None, "装了活人感 / 有一份配置文件开着主动回复 → 没有单装提示")
+    check(r["peers"] == {"known": [k["name"] for k in YT.KNOWN], "installed": []} and not [x for x in r["items"] if x["id"].startswith("yield.")],
+          "同类插件只列装了的（十.1）：一个都没装 → 没有一条；peers 写着认得 9 个、装了 0 个", r.get("peers"))
     check(all(set(x) >= {"id", "group", "status", "title", "now", "why", "fix", "where", "ref", "scope"} for x in r["items"]),
           "每一项都有三.2 的十个字段", [x for x in r["items"] if len(x) < 10][:2])
     check(set(r) >= {"plugin", "name", "version", "astrbot", "at", "summary", "items"} and r["astrbot"] == "4.29.4",
@@ -204,7 +223,9 @@ def section_a():
 
     # 总开关
     r = got(run(config=cfg(enabled=False)))
-    check(st(r, "core.enabled") == "error" and one(r, "core.enabled")["ref"] == "plugin:enabled", "总开关关着 → 错误，指向「开启 鱼力max · 群管说了算」")
+    check(st(r, "core.enabled") == "warn" and one(r, "core.enabled")["ref"] == "plugin:enabled"
+          and one(r, "core.enabled")["faq"]["q"] == "装了没反应",
+          "总开关关着 → 建议（十.1：用户自己关的归 warn），指向「开启 鱼力max · 群管说了算」，带常见问题「装了没反应」", one(r, "core.enabled"))
 
     # 流式输出（每一份配置文件都查）
     r = got(run(profiles=[prof(provider_settings={"streaming_response": True})]))
@@ -222,10 +243,10 @@ def section_a():
 
     # 隔离对话、admins_id
     r = got(run(profiles=[prof(platform_settings={"unique_session": True})]))
-    check(st(r, "astrbot.unique_session") == "tip", "开了隔离对话 → 提示")
+    check(st(r, "astrbot.unique_session") == "info", "开了隔离对话 → 提示")
     r = got(run(profiles=[prof(admins_id=["astrbot"])]))
     x = one(r, "astrbot.admins")
-    check(st(r, "astrbot.admins") == "tip" and "astrbot" in x["now"] and "plugin:astrbot_admin_counts" in x.get("refs", []),
+    check(st(r, "astrbot.admins") == "info" and "astrbot" in x["now"] and "plugin:astrbot_admin_counts" in x.get("refs", []),
           "admins_id 里没有数字 QQ、「AstrBot 管理员说了算」开着 → 提示", x)
     check(st(run(), "astrbot.admins") == "ok", "admins_id 里有 QQ 号 → 正常（只写几个，不写号码）")
     check(ASTR not in json.dumps(run()["items"], ensure_ascii=False), "admins_id 里的号码不进体检结果")
@@ -238,7 +259,12 @@ def section_a():
         x = one(r, f"yield.{key}")
         check(st(r, f"yield.{key}") == "warn" and x["why"] and x["fix"] and "不替你改" in x["where"],
               f"装了 {key} → 警告（写着会怎样、去它哪项关，只提示不替你改）", x)
-    check(st(run(), "yield.none") == "ok" and one(run(), "yield.proactive_chat") is None, "都没装 → 一条正常「没装跟本插件打架的插件」")
+    check(one(run(), "yield.none") is None and one(run(), "yield.proactive_chat") is None, "都没装 → 不写「没装」那一条（peers 里数个数）")
+    r = got(run(yields=[row("proactive_chat"), row("shutup")]))
+    check(r["peers"]["installed"] == [row("proactive_chat")["name"], row("shutup")["name"]] and len(r["peers"]["known"]) == 9,
+          "peers：认得 9 个，装了的按表里的顺序", r["peers"])
+    check(one(r, "yield.shutup")["faq"]["q"] == "都安静了，它还在群里冒话", "装了打架的插件：下面带常见问题「都安静了，它还在群里冒话」",
+          one(r, "yield.shutup").get("faq"))
     r = got(run(yields=[row("antipromptinjector")]))
     check(st(r, "yield.antipromptinjector") == "ok", "装了通用防注入 → 正常（别的注入交给它）")
     for key in ("qqmind", "self_evolution", "private_companion", "quiet_mode", "spectrecore"):
@@ -281,7 +307,7 @@ def section_a():
 
     # 认 AI、掉线补回
     r = got(run(family=dict(base()["family"], aiguard={"installed": False})))
-    check(st(r, "family.aiguard") == "tip", "没装认 AI → 提示（别家 AI 当了群管说了也算）")
+    check(st(r, "family.aiguard") == "info", "没装认 AI → 提示（别家 AI 当了群管说了也算）")
     r = got(run(family=dict(base()["family"], aiguard={"installed": True, "api": False})))
     check(st(r, "family.aiguard") == "warn", "认 AI 装了但没有 is_bot → 警告")
     r = got(run(family=dict(base()["family"], catchup={"installed": True})))
@@ -289,15 +315,15 @@ def section_a():
 
     # 模型
     r = got(run(config=cfg(use_llm=True), judge=judge(decision_api=False)))
-    check(st(r, "model.judge") == "warn" and "对话模型" in one(r, "model.judge")["title"], "use_llm 开着、没有决策模型 → 退到对话模型，标黄")
+    check(st(r, "model.judge") == "info" and "对话模型" in one(r, "model.judge")["title"], "use_llm 开着、没有决策模型 → 退到对话模型：提示（十.1：没另选便宜模型）")
     r = got(run(config=cfg(use_llm=True), judge=judge(decision_ready=False)))
-    check(st(r, "model.judge") == "warn", "use_llm 开着、AstrBot 没配决策模型 → 退到对话模型，标黄")
+    check(st(r, "model.judge") == "info", "use_llm 开着、AstrBot 没配决策模型 → 退到对话模型：提示")
     check(st(got(run(config=cfg(use_llm=True))), "model.judge") == "ok", "配了决策模型 → 正常")
     check(st(run(), "model.judge") == "ok" and "不额外调模型" in one(run(), "model.judge")["now"], "use_llm 关着 → 正常（不额外调模型）")
     r = got(run(config=cfg(use_llm=True, judge_provider_id="p1"), judge=judge(pid_exists=True)))
     check(st(r, "model.judge") == "ok", "选了模型、找得到 → 正常")
     r = got(run(config=cfg(use_llm=True, judge_provider_id="p1"), judge=judge(pid_exists=False)))
-    check(st(r, "model.judge") == "error", "选了模型、找不到 → 错误")
+    check(st(r, "model.judge") == "error" and one(r, "model.judge")["faq"]["q"] == "问句、群里自己的叫法不管用", "选了模型、找不到 → 要处理（带常见问题）")
     r = got(run(config=cfg(use_llm=True, judge_provider_id="p1"), judge=judge(pid_exists=False, providers_loaded=False), booting=True))
     check(st(r, "model.judge") == "skip", "冷启动、模型还没加载 → 查不了（不报「找不到」）")
     r = got(run(config=cfg(use_llm=True, judge_provider_id="deepseek-" + BIG), judge=judge(pid_exists=False)))
@@ -309,7 +335,7 @@ def section_a():
     r = got(run(config=cfg(use_llm=True), judge=judge(decision_off_until_text="14:40")))
     check(st(r, "spend.judge") == "warn", "决策模型那一路熔断中 → 也警告")
     check(st(got(run(config=cfg(use_llm=True), judge=judge(today=3))), "spend.judge") == "ok", "没熔断、没到上限 → 正常（今天 3 / 100 次）")
-    check(st(got(run(config=cfg(use_llm=True), judge=judge(today=100))), "spend.judge") == "warn", "到上限了 → 警告")
+    check(st(got(run(config=cfg(use_llm=True), judge=judge(today=100))), "spend.judge") == "info", "到上限了 → 提示（照设定在走，第二天清零）")
     check(st(got(run(config=cfg(use_llm=True), judge=judge(max=0))), "spend.judge") == "warn", "开着但每天 0 次 → 警告")
     r = got(run(judge=judge(off_until_text="14:40")))
     check(st(r, "spend.judge") == "ok", "use_llm 关着：熔断记录不算问题（不问模型）")
@@ -325,7 +351,9 @@ def section_a():
     r = got(run(tz={"name": "Asia/Tokyo", "zoneinfo_ok": False, "doctor": ""}))
     check(st(r, "tz") == "warn", "fishkit 没说话、但本插件的 ZoneInfo 认不出 → 也警告（「到 8 点」按北京时间）")
     r = got(run(tz={"name": "", "zoneinfo_ok": None, "doctor": "AstrBot 没配时区：按北京时间算"}))
-    check(st(r, "tz") == "warn", "AstrBot 没配时区 → 警告")
+    check(st(r, "tz") == "warn", "AstrBot 没配时区 → 建议")
+    r = got(run(tz={"name": "Asia/Shanghai", "zoneinfo_ok": False, "doctor": ""}))
+    check(st(r, "tz") == "info" and "按北京时间算" in one(r, "tz")["title"], "Asia/Shanghai 但机器上没时区数据 → 提示（按北京时间算，结果一样）", one(r, "tz"))
     check(st(run(), "tz") == "ok", "时区认得 → 正常")
 
     # 自定义说法（04）
@@ -342,7 +370,7 @@ def section_a():
     res = [{"show": "群#ab2c", "g": "g:abcdefghijkl", "mode": "quiet", "by": "群主「阿*」", "t_text": "11-27"}]
     r = got(run(resident=res))
     x = one(r, "own.resident@ghijkl")
-    check(x and x["status"] == "ok" and x.get("tip") and x["scope"] == "group:群#ab2c" and x["_g"] == "g:abcdefghijkl"
+    check(x and x["status"] == "info" and "tip" not in x and x["scope"] == "group:群#ab2c" and x["_g"] == "g:abcdefghijkl"
           and x["title"] == "群#ab2c 开着常驻「安静」" and "群主「阿*」 11-27 设的" in x["now"],
           "有常驻档的群 → 提示，列出打码的群号（按群：scope 是那个群）", x)
     check(st(run(), "own.resident") == "ok", "没有常驻档 → 正常")
@@ -352,32 +380,36 @@ def section_a():
     check(st(got(run(session={"checked": 3, "hits": []})), "core.session") == "ok", "4.30、没有群单独关 → 正常")
     r = got(run(session={"checked": 3, "hits": [{"show": "群#xy7z", "g": "g:zyxwvutsrqpo", "plugin_off": True}]}))
     x = one(r, "core.session@tsrqpo")
-    check(x and x.get("tip") and x["scope"] == "group:群#xy7z" and "关了本插件" in x["title"], "4.30、有群单独关了本插件 → 提示（按群）", x)
+    check(x and x["status"] == "info" and x["scope"] == "group:群#xy7z" and "关了本插件" in x["title"], "4.30、有群单独关了本插件 → 提示（按群）", x)
     r = got(run(session={"checked": 2, "via": "sp", "hits": [
         {"show": "群#xy7z", "g": "g:zyxwvutsrqpo", "plugin_off": True, "via": "session_plugin_config"},
         {"show": "群#ab2c", "g": "g:abcdefghijkl", "plugin_off": True, "via": "plugin_set"},
         {"show": "群#cd3e", "g": "g:mnopqrstuvwx", "not_listed": True, "via": "whitelist"}]}))
     x, y, z = one(r, "core.session@tsrqpo"), one(r, "core.session@ghijkl"), one(r, "core.session@stuvwx")
-    check(x and "4.29.4：WebUI「自定义规则」（会话管理）里关的" in x["now"] and "关了本插件" in x["title"] and "自定义规则" in x["where"],
-          "复查 13：4.29.4 WebUI「自定义规则」（sp）里按会话关了本插件 → 也报（以前 4.29.4 这一项不出）", x)
-    check(y and "plugin_set" in y["now"] and "可用插件" in y["where"], "配置文件没勾本插件（plugin_set）→ 写明是哪儿、去哪儿改", y)
+    check(x and "4.29.4：WebUI 左侧「自定义规则」里关的" in x["now"] and "关了本插件" in x["title"] and "自定义规则" in x["where"]
+          and x["ref"] == "astrbot:session.plugins" and "会话管理" not in json.dumps(x, ensure_ascii=False),
+          "复查 13：4.29.4 WebUI「自定义规则」（sp）里按会话关了本插件 → 也报（以前 4.29.4 这一项不出）；不写 WebUI 上没有的「会话管理」", x)
+    check(y and "配置文件 → 插件" in y["now"] and y["where"] == "配置文件 →「插件」" and y["ref"] == "astrbot:plugin_set",
+          "配置文件没勾本插件（plugin_set）→ 写明是哪儿、去哪儿改（页面上没有「可用插件」四个字：「配置文件 →「插件」」）", y)
     check(z and "不在白名单里" in z["title"] and "白名单" in z["where"] and "AstrBot 不响应" in z["why"], "开着白名单、这个群不在里面 → 提示", z)
     check(st(got(run(session={"checked": 4, "via": "sp", "hits": []})), "core.session") == "ok", "4.29.4、没有群单独关 → 正常（这一项也出）")
 
     # 能力
     r = got(run(caps=caps(web=False, web_why="这个 AstrBot 没有 astrbot.api.web")))
-    check(st(r, "cap.web") == "warn" and "面板不可用" == one(r, "cap.web")["title"], "没有 astrbot.api.web → 警告「面板不可用」")
-    check(st(got(run(caps=caps(temp_part=False))), "cap.temp_part") == "warn", "没有本轮临时段 → 警告")
+    check(st(r, "cap.web") == "info" and "面板用不了" in one(r, "cap.web")["title"], "没有 astrbot.api.web → 提示「这个 AstrBot 上面板用不了」（AstrBot 版本的事）")
+    check(st(got(run(caps=caps(temp_part=False))), "cap.temp_part") == "info", "没有本轮临时段 → 提示（AstrBot 太老）")
     t1, t2 = one(got(run()), "cap.temp_part"), one(got(run(caps=caps(temp_logged=True))), "cap.temp_part")
     check("不进对话记录" in t1["now"] and "不进对话记录" not in t2["now"] and "4.30 仍会记在对话事件日志里" in t2["now"]
           and t2["status"] == "ok", "复查 15：4.29.4 写「不进对话记录」；4.30 写「下一轮不再喂给模型、仍会记在对话事件日志里」", (t1["now"], t2["now"]))
-    check(st(got(run(caps=caps(tool_hook=False))), "cap.tool_hook") == "warn", "没有 on_using_llm_tool → 警告")
+    check(st(got(run(caps=caps(tool_hook=False))), "cap.tool_hook") == "info", "没有 on_using_llm_tool → 提示（AstrBot 太老）")
     r = got(run(caps=caps(steering="any_sender", busy="runtimes")))
-    check(st(r, "cap.steering") == "ok" and "已在入口拦" in one(r, "cap.steering")["title"] and st(r, "cap.busy") == "ok",
-          "4.30 追加输入是 any_sender → 写「已在入口拦」；「正在回」读 active_turn")
+    check(st(r, "cap.steering") == "ok" and "一进来就拦" in one(r, "cap.steering")["title"] and st(r, "cap.busy") == "ok",
+          "4.30 追加输入是 any_sender → 写「一进来就拦」；改状态那句会等上一轮说完")
     check(st(got(run(caps=caps(steering="unknown"))), "cap.steering") == "skip", "认不出追加规则 → 查不了")
-    check("agent_stop_requested" in one(r, "cap.steering")["now"] and "主动回复" in one(r, "cap.steering")["now"],
-          "复查 12：4.30 那条写清楚入口怎么挡（should_call_llm + agent_stop_requested：主动回复、别的插件 request_llm 的也不被并进去）",
+    check("主动回复" in one(r, "cap.steering")["now"] and not [x for x in r["items"]
+          if any(w in str(x.get("now")) + str(x.get("title")) for w in ("should_call_llm", "agent_stop_requested", "on_using_llm_tool",
+                                                                       "send_message_to_user", "mark_as_temp", "active_turn"))],
+          "复查 12 + 体验调研：4.30 那条写清楚入口怎么挡（主动回复、别的插件发起的也不被并进去）；「现在」里不出现函数名",
           one(r, "cap.steering")["now"])
 
     # 贴表情回执（复查 9：体检看得到贴不上）
@@ -389,11 +421,15 @@ def section_a():
           "开着、这次运行一次都没贴上 → 警告，写着错误类型、停着没有，指向「改了状态贴个表情」", x)
     r = got(run(react={"on": False, "muted_on": True, "ok": 0, "fail": 2, "last_err": "TimeoutError"}))
     check(one(r, "own.react")["ref"] == "plugin:react_when_muted_at", "只开着「静音中被 @ 贴表情」：指向那一项", one(r, "own.react"))
+    x = one(got(run(react={"on": True, "muted_on": True, "ok": 0, "fail": 4, "last_err": "ActionFailed"})), "own.react")
+    check(x["status"] == "warn" and x["refs"] == ["plugin:react_on_change", "plugin:react_when_muted_at"] and "关掉这两项" in x["fix"]
+          and x["where"].startswith("插件卡片上的齿轮 →「改了状态时在那条消息上贴个表情（默认开）」「静音中被 @ 时贴个表情（默认关）」"),
+          "两项都开着、都贴不上：两项都写上（排查表 24：以前只指了第一项）", x)
     x = one(got(run(react={"on": True, "ok": 2, "fail": 1, "last_err": "X"})), "own.react")
     check(x["status"] == "ok" and "贴上 2 次、没贴上 1 次" in x["now"], "贴上过 → 正常，写上次数", x)
     check(st(got(run(react={"on": True})), "own.react") == "ok" and st(got(run(react={"on": False, "fail": 9})), "own.react") == "ok",
           "开着还没贴过 → 正常；关着 → 正常（不管以前贴没贴上）")
-    check(st(got(run(caps=caps(busy="none"))), "cap.busy") == "warn", "4.30 拿不到「正在回」的接口 → 警告")
+    check(st(got(run(caps=caps(busy="none"))), "cap.busy") == "info", "4.30 拿不到「正在回」的接口 → 提示")
     check("4.30" in one(got(run(caps=caps(run_end_reason=True))), "cap.errors")["title"]
           and "4.29.4" in one(run(), "cap.errors")["title"], "报错识别：写这一版走哪一路")
     check(one(run(), "cap.stop_turns") is None, "「静音时打断」关着 → 不查 active_event_registry")
@@ -405,15 +441,16 @@ def section_a():
     check(st(run(astrbot="4.30.0-beta.2"), "core.version") == "ok" and run(astrbot="4.30.0-beta.2")["astrbot"] == "4.30.0b2",
           "4.30.0-beta.2 → 认成 4.30.0b2（测过）")
     r = got(run(astrbot="4.29.2"))
-    check(st(r, "core.version") == "warn" and "没有决策模型：拿不准问模型这一路退回对话模型" in one(r, "core.version")["why"],
-          "4.29.0～4.29.3 → 标黄，写「没有决策模型：拿不准问模型这一路退回对话模型」")
+    check(st(r, "core.version") == "info" and "没有判断模型：拿不准问模型这一路退回对话模型" in one(r, "core.version")["why"]
+          and one(r, "core.version")["where"] == "右上角「⋮ 选项」→「更新 AstrBot」" and one(r, "core.version")["ref"] == "astrbot:update",
+          "4.29.0～4.29.3 → 提示，写「没有判断模型：拿不准问模型这一路退回对话模型」；升级在右上角「⋮ 选项」→「更新 AstrBot」")
     r = got(run(astrbot="4.31.0"))
-    check(st(r, "core.version") == "warn" and "没有决策模型" not in one(r, "core.version")["why"], "别的版本（没测过）→ 标黄")
+    check(st(r, "core.version") == "info" and "没有判断模型" not in one(r, "core.version")["why"], "别的版本（没测过）→ 提示（不是用户配错了）")
     check(st(got(run(astrbot="")), "core.version") == "skip", "读不到版本 → 查不了")
 
     # 系统提示、数字配置、定时任务
     r = got(run(config=cfg(notice=True)))
-    check(st(r, "own.notice") == "tip" and "刷屏" in one(r, "own.notice")["why"], "notice 开着 → 提示会刷屏")
+    check(st(r, "own.notice") == "info" and "刷屏" in one(r, "own.notice")["why"], "notice 开着 → 提示会刷屏")
     check(one(run(), "own.notice") is None, "notice 关着 → 没这一条")
     r = got(run(config=cfg(quiet_default_min=5000, hush_hours="abc")))
     x = one(r, "own.numbers")
@@ -425,7 +462,7 @@ def section_a():
           "表情编号填 0 → 按默认；特别大的数写成「…万」（不出现 5 位以上的数字）", x["now"])
     check(st(run(config=cfg(quiet_default_min=30, max_hours=0.5)), "own.numbers") == "ok", "都在范围里 → 正常")
     r = got(run(tasks={"let": 2, "blocked": 0}))
-    check(st(r, "own.tasks") == "tip" and "放行了 2 个" in one(r, "own.tasks")["now"], "静音中放行了定时任务（默认只记不做）→ 提示，写着几个")
+    check(st(r, "own.tasks") == "info" and "放行了 2 个" in one(r, "own.tasks")["now"], "静音中放行了定时任务（默认只记不做）→ 提示，写着几个")
     r = got(run(tasks={"let": 0, "blocked": 1}, config=cfg(mute_blocks_tasks=True)))
     check(st(r, "own.tasks") == "ok" and "拦下 1 个" in one(r, "own.tasks")["now"], "开了「静音时也拦」→ 正常，写着拦下几个")
 
@@ -458,45 +495,45 @@ def mk(status, n, tip=False, gid=""):
 
 
 def section_c():
-    print("\n[C to_chat / to_log / summary_line]")
-    items = mk("warn", 4) + mk("ok", 2, tip=True) + mk("error", 3) + mk("ok", 5) + mk("skip", 1)
+    print("\n[C 汇总、public、faq；跟 fishkit 1.2.0 的 check_* 接起来]")
+    items = mk("warn", 4) + mk("ok", 2, tip=True) + mk("error", 3) + mk("ok", 5) + mk("skip", 1) + mk("info", 2)
     items[0]["title"] += " " + BIG
-    rep = {"name": M.DISPLAY, "version": META_VER, "astrbot": "4.29.4", "items": items}
-    text = CK.to_chat(rep)
+    check(CK.counts(items) == {"error": 3, "warn": 4, "info": 4, "ok": 5, "skip": 1} == fk.check_counts(items),
+          "counts：四级各几项（老写法 tip=True 直接出 info），跟 fishkit.check_counts 数得一样", CK.counts(items))
+    check([CK.level(x) for x in CK.problems(items)] == ["error"] * 3 + ["warn"] * 4, "problems：只有要处理、建议，要处理在前")
+    rep_ = {"name": M.DISPLAY, "version": META_VER, "astrbot": "4.29.4", "items": items}
+    text = fk.check_chat(rep_)
     lines = text.split("\n")
-    ent = [ln for ln in lines if ln.startswith("【")]
-    check(lines[0].startswith(f"鱼力max · 群管说了算 {META_VER} 体检（AstrBot 4.29.4）：3 项错误、4 项警告、7 项正常、1 项查不了"),
-          "头一行：名字、版本、AstrBot 版本、几项错误 / 警告 / 正常 / 查不了", lines[0])
-    check(len(ent) == 6, "最多列 6 条", ent)
-    check([e[1:3] for e in ent] == ["错误"] * 3 + ["警告"] * 3 and [int(re.search(r"】(\d+)\.", e).group(1)) for e in ent] == list(range(1, 7)),
-          "错误在前、警告其次，编号 1～6", ent)
-    check(any(ln.startswith("还有 3 条，去面板看") for ln in lines), "多的写「还有 N 条，去面板看」（4 条警告 + 2 条提示 - 3 条已列）", lines)
-    check(any(ln.startswith("正常：") and "（共 5 项）" in ln for ln in lines), "正常的只列名字（共几项）")
-    check(lines[-1].startswith("只读，没改任何设置"), "末行「只读，没改任何设置」", lines[-1])
-    check(not EMOJI.search(text), "没有 emoji")
-    check(not re.search(r"\d{5,}", text), "没有 5 位以上的数字（标题里的长数字打掉了）", text[:200])
-    check("  影响：影响" in lines and "  改：本插件配置 →「它的名字 / 外号」→ 怎么改" in lines, "每条三行：标题、影响、改（去哪 → 怎么改）", lines[:4])
-    t2 = CK.to_chat(dict(rep, items=mk("ok", 3, tip=True) + mk("ok", 2)))
-    check(t2.count("【提示】") == 3 and "没发现问题" not in t2, "只有提示：列成【提示】")
-    t3 = CK.to_chat(dict(rep, items=mk("ok", 4)), panel=False)
-    check("没发现问题。" in t3 and t3.split("\n")[-1] == "只读，没改任何设置。", "全正常：写「没发现问题」；没有面板就不提面板", t3)
-    t4 = CK.to_chat(dict(rep, items=mk("error", 8)), panel=False)
-    check("还有 2 条，没列出来" in t4 and "面板" in t4, "没有面板时多的那几条：写清楚为什么没列", t4)
-    log = CK.to_log(rep, why="开机")
-    check(len(log) == 3 + 4 + 1, f"to_log：只有问题行（3 错误 + 4 警告）+ 一行汇总，共 {len(log)} 行", log)
-    check(all(ln.startswith("体检【错误】") for ln in log[:3]) and all(ln.startswith("体检【警告】") for ln in log[3:7]), "错误在前")
-    check(log[-1].startswith("体检（开机）：3 项错误、4 项警告") and "（其中 2 项提示）" in log[-1] and "只读" in log[-1], "最后一行是汇总", log[-1])
-    check(all("\n" not in ln for ln in log) and not any(re.search(r"\d{5,}", ln) for ln in log) and not any("提示 第" in ln for ln in log),
-          "一条一行、没有长数字、提示和正常的不进日志")
-    check(CK.to_log({"items": mk("ok", 3)})[0].startswith("体检：0 项错误、0 项警告、3 项正常"), "没有问题：只有一行汇总")
-    sl = CK.summary_line
-    check(sl(mk("error", 1) + mk("warn", 2)) == "体检：1 项错误、2 项警告（发 /说了算 体检 看）", "summary_line：「体检：1 项错误、2 项警告（发 /说了算 体检 看）」")
-    check(sl(mk("warn", 2) + mk("ok", 1, tip=True)) == "体检：2 项警告、1 项提示（发 /说了算 体检 看）"
-          and sl(mk("ok", 2, tip=True)) == "体检：没有错误和警告，2 项提示（发 /说了算 体检 看）"
-          and sl(mk("ok", 3)) == "体检：没发现问题（发 /说了算 体检 看）", "只有警告 / 只有提示 / 全正常各一种说法")
+    check(lines[0] == f"鱼力max · 群管说了算 {META_VER} 体检（AstrBot 4.29.4）：有 3 件事要处理、4 条建议" and lines[-1] == "只读，没改任何设置。"
+          and "另有 4 条提示、5 项正常、1 项查不了（面板「体检明细」里看）" in lines and "提示 第" not in text,
+          "聊天里（fishkit.check_chat）：头一行一句话汇总；提示只数个数、不列出来", lines)
+    check(not re.search(r"\d{5,}", text) and not EMOJI.search(text), "没有 5 位以上的数字（标题里的长数字打掉了）、没有 emoji")
+    log = fk.check_log(rep_, cmd="/说了算 体检", why="开机")
+    check(len(log) == 3 + 4 + 1 and all(ln.startswith("体检【要处理】") for ln in log[:3]) and all(ln.startswith("体检【建议】") for ln in log[3:7])
+          and log[-1].startswith("体检（开机）：有 3 件事要处理、4 条建议") and not any("提示 第" in ln for ln in log),
+          "开机日志（fishkit.check_log）：只有要处理、建议（提示不写成警告）+ 一行汇总", log)
+    c = fk.check_counts(items)
+    check(fk.check_status_line(c, "/说了算 体检") == "体检：有 3 件事要处理、4 条建议（发 /说了算 体检 看）"
+          and fk.check_status_line(fk.check_counts(mk("info", 2) + mk("ok", 3)), "/说了算 体检") == "体检：正常",
+          "/说了算 第一行（fishkit.check_status_line）：有问题写几件几条；只有提示 → 「体检：正常」")
     pub = CK.public({"items": mk("ok", 1, tip=True, gid="群#ab2c") + [dict(mk("warn", 1)[0], _g="g:abcdefghijkl", now=BIG)]})
-    check(not any(k.startswith("_") for x in pub["items"] for k in x) and pub["summary"]["warn"] == 1
+    check(not any(k.startswith("_") for x in pub["items"] for k in x) and pub["summary"]["warn"] == 1 and pub["summary"]["info"] == 1
           and not re.search(r"\d{5,}", json.dumps(pub, ensure_ascii=False)), "public()：去掉内部字段（_g），长数字打掉，汇总重算")
+    # faq（十.1）：只给要处理 / 建议配，q 跟 README「常见问题」里的症状一字不差
+    r = CK.run_all(base(config=cfg(enabled=False), profiles=[prof(provider_settings={"streaming_response": True})],
+                        tz={"name": "Mars/X", "zoneinfo_ok": False, "doctor": "认不出"},
+                        custom={"configured": True, "count": 1, "skipped": [("退", "少于 2 个字")], "conflicts": []}))
+    want = {"core.enabled": "装了没反应", "astrbot.streaming": "都安静了，它还在群里冒话", "tz": "「安静到 8 点」到点的时间不对",
+            "own.custom": "问句、群里自己的叫法不管用"}
+    got_ = {k: (one(r, k) or {}).get("faq", {}).get("q") for k in want}
+    check(got_ == want and all((one(r, k) or {}).get("faq", {}).get("a") for k in want), "要处理 / 建议带 faq：q 是 README 常见问题的症状、a 是一两句怎么办", got_)
+    check(not [x for x in r["items"] if x.get("faq") and x["status"] not in ("error", "warn")], "提示、正常不带 faq")
+    syms = {e["symptom"] for e in CK.FAQ}
+    check(all(x["faq"]["q"] in syms for x in r["items"] if x.get("faq")) and {fid for _, fid in CK.FAQ_OF} <= {e["id"] for e in CK.FAQ},
+          "每个 faq.q 都是 FAQ 表里的症状（README 常见问题就是这张表）")
+    hl = fk.check_headline(fk.check_counts(r["items"]), r["items"])
+    check(re.match(r"有 4 条建议：「开启 鱼力max · 群管说了算」关着：什么都不管 → 打开", hl),
+          "一句话状态（fishkit.check_headline）：只有建议时写「有 N 条建议：第一条的标题 → 怎么改」（写配置页上真有的项名，不写「总开关」）", hl)
 
 
 def refs_of(x):
@@ -517,16 +554,21 @@ def section_d():
                 node = SCHEMA.get(key)
                 if node is None or f"「{node.get('description')}」" not in text:
                     bad.append((x["id"], ref, text[:80]))
-                elif "show_advanced" in (node.get("condition") or {}) and "（先打开「显示高级项」）" not in text:
-                    adv_bad.append((x["id"], ref))
-            elif kind == "astrbot":
-                if key not in CK.ASTR_WHERE or CK.ASTR_WHERE[key] not in text:
+                elif "show_advanced" in (node.get("condition") or {}) and "（先打开「显示高级项」" not in text:
+                    adv_bad.append((x["id"], ref))  # 还要先开别的（「规则拿不准时问一次模型」）的写成「（先打开「显示高级项」、「…」）」
+            elif kind == "astrbot":  # v0.3.0：位置表用 fishkit 1.3.0 的（两版 WebUI 上真有的点法），本插件不再自己抄一份
+                texts = {fk.astr_where(key, v)["text"] for v in ("4.29.4", "4.30.0b2", "")}
+                if fk.ASTR_ALIAS.get(key, key) not in fk.ASTR_WHERE or not any(t in text for t in texts):
                     astr_bad.append((x["id"], ref))
-            else:
+            elif kind not in ("card", "peer", "panel", "outside"):
                 bad.append((x["id"], ref, "不认识的引用"))
     check(n > 20 and not bad, f"体检里 {n} 处配置项引用：plugin: 的键都在 _conf_schema.json 里、中文名一字不差", bad[:5])
-    check(not adv_bad, "指向高级项的都写了「（先打开「显示高级项」）」", adv_bad[:5])
-    check(not astr_bad, "astrbot: 的引用都写了 WebUI 位置和键名", astr_bad[:5])
+    check(not adv_bad, "指向高级项的都写了「（先打开「显示高级项」…）」", adv_bad[:5])
+    check(not astr_bad, "astrbot: 的引用都在 fishkit 的位置表里，where / fix 写的就是表里那一版的点法", astr_bad[:5])
+    old = [(x["id"], o) for x in ITEMS for o in ("AstrBot 配置 →", "AstrBot 面板 →", "其他配置", "系统配置", "会话管理", "本插件配置 →", "重启插件",
+                                                  "服务提供商", "主动型 Agent")
+           if o in json.dumps({k: x.get(k) for k in ("title", "now", "why", "fix", "where")}, ensure_ascii=False)]
+    check(not old, "体检里没有 WebUI 上不存在的老叫法（AstrBot 配置 →、其他配置、系统配置、会话管理、本插件配置 →、重启插件…）", old[:5])
     want = {"plugin:enabled", "plugin:owner_counts", "plugin:judge_provider_id", "plugin:judge_daily_max", "plugin:stop_inflight_on_mute",
             "plugin:extra_quiet_words", "plugin:astrbot_admin_counts", "plugin:notice", "astrbot:timezone", "astrbot:admins_id",
             "astrbot:provider_settings.streaming_response"}
@@ -539,14 +581,19 @@ def section_d():
                 node = SCHEMA.get(key)
                 if node is None or f"「{node.get('description')}」" not in fx["where"]:
                     bad.append(fx)
-                elif "show_advanced" in (node.get("condition") or {}) and "（先打开「显示高级项」）" not in fx["where"]:
+                elif "show_advanced" in (node.get("condition") or {}) and "（先打开「显示高级项」" not in fx["where"]:
                     bad.append(fx)
-            elif kind == "astrbot" and key not in CK.ASTR_WHERE:
+            elif kind == "astrbot" and fk.ASTR_ALIAS.get(key, key) not in fk.ASTR_WHERE:
                 bad.append(fx)
             elif kind not in ("plugin", "astrbot") and fx["ref"]:
                 bad.append(fx)
     check(CK.faq_refs() and not bad, f"「哪里不对」表里 {len(CK.faq_refs())} 处配置项：都在、中文名对、高级项写了先打开", bad[:3])
-    check(CK.where_of("plugin:names", SCHEMA) == "本插件配置 →「它的名字 / 外号」", "默认露出来的项：不带「先打开」")
+    check(CK.where_of("plugin:names", SCHEMA) == "插件卡片上的齿轮 →「它的名字 / 外号」", "默认露出来的项：「插件卡片上的齿轮 →「项名」」，不带「先打开」")
+    check(CK.where_of("plugin:judge_provider_id", SCHEMA) == "插件卡片上的齿轮 →「拿不准时问哪个模型（选个便宜的）」（先打开「显示高级项」、「规则拿不准时问一次模型（默认关）」）",
+          "还要先开「规则拿不准时问一次模型」才显示的：两层都写（排查表 28）")
+    check(CK.where_of("astrbot:timezone", SCHEMA, "4.30.0b2") == "系统设置（左侧栏最底下）→ 常规 → 基础运行 →「时区」"
+          and CK.where_of("astrbot:provider_settings.streaming_response", SCHEMA, "4.29.4") == "配置文件 → AI → 通用设置 → 消息处理 →「流式输出」",
+          "AstrBot 的设置：fishkit 的位置表（时区在「系统设置」、流式输出在「通用设置 → 消息处理」）")
     check(CK.where_of("plugin:use_llm", SCHEMA).endswith("（先打开「显示高级项」）"), "高级项：带「先打开」")
 
 
@@ -576,10 +623,29 @@ def section_e():
     md = YT.md()
     check(md.startswith("| 插件 | 一起装会怎样 | 去它哪项关 |") and all(r["name"] in md for r in YT.KNOWN), "README 那张表：每个插件一行")
     check([set(x) for x in YT.rows()] == [{"key", "name", "kind", "what", "off"}] * 9, "面板那张表：不带关键字")
+    # 排查表 35 / 37：主动消息、自我进化那两项默认就关着 —— 读它的配置，关着就不报建议
+    t = YT.talks_on
+    check(t("proactive_chat", {"group_settings": {"enable": False, "session_list": ["aiocqhttp:GroupMessage:7001"]}}) is False
+          and t("proactive_chat", {"group_settings": {"enable": True, "session_list": []}}) is False
+          and t("proactive_chat", {}) is False
+          and t("proactive_chat", {"group_settings": {"enable": True, "session_list": ["7001"]}}) is True
+          and t("proactive_chat", {"group_settings": "坏的"}) is None and t("proactive_chat", None) is None,
+          "主动消息：「启用群聊全局主动消息功能」开着、「群聊会话 UMO 列表」不空才算开（照它的 _get_typed_session_config）；读不到 → None")
+    check(t("self_evolution", {"engagement": {"interject_enabled": False}}) is False and t("self_evolution", {}) is False
+          and t("self_evolution", {"engagement": {"interject_enabled": True}}) is True
+          and t("self_evolution", {"engagement": {}, "interject_enabled": "true"}) is True
+          and t("qqmind", {"x": 1}) is None,
+          "自我进化：「社交参与 → 启用主动插嘴」（老的平铺键也认）；不在 TALKS 里的 → None（照报）")
+    for key, on, want in (("proactive_chat", False, "ok"), ("proactive_chat", True, "warn"), ("proactive_chat", None, "warn"),
+                          ("self_evolution", False, "ok"), ("self_evolution", None, "warn")):
+        x = one(CK.run_all(base(yields=[dict(row(key), on=on)])), f"yield.{key}")
+        check(x and x["status"] == want and (want == "warn" or ("关着" in x["title"] and "默认关" in x["now"] and not x["fix"])),
+              f"{key} 那个功能 on={on} → {want}（关着：写「关着」、不叫人去关）", x)
     faq = CK.FAQ
     check(faq[0]["symptom"] == "装了没反应", "「哪里不对」第一行是「装了没反应」")
     check("体检" in faq[-1]["look"] and "/说了算 体检" in faq[-1]["look"], "最后一行指向体检", faq[-1])
-    check(4 <= len(faq) <= 8 and all(e["symptom"] and e["look"] for e in faq), f"一共 {len(faq)} 行（README 第一屏 4～8 行），每行有症状、先看什么")
+    check(4 <= len(faq) <= 8 and all(e["symptom"] and e["look"] and e["a"] for e in faq),
+          f"一共 {len(faq)} 行（README 第一屏 4～8 行），每行有症状、先看什么、一两句怎么办（体检里那条常见问题用）")
     fm = CK.faq_md(SCHEMA)
     check(fm.startswith("| 症状 | 先看什么 | 改哪项 |") and all(e["symptom"] in fm for e in faq) and "（先打开「显示高级项」）" in fm,
           "README「常见问题」那张表：每个症状都在，高级项写了先打开")
@@ -607,9 +673,10 @@ def section_f():
     check(len(mine) == 11 and not bad, f"checkup.NUMS 的 {len(mine)} 项：范围、默认值跟 main.py 夹的一样", bad)
     check(all(SCHEMA[k]["default"] == v[2] for k, v in mine.items()), "默认值也跟 _conf_schema.json 一样",
           {k: (SCHEMA[k]["default"], v[2]) for k, v in mine.items() if SCHEMA[k]["default"] != v[2]})
-    h = SCHEMA["enabled"]["hint"]
-    check(h.startswith("第一次用：填「它的名字」，再发 /说了算 体检") and len(h) <= 120 and SCHEMA["enabled"].get("obvious_hint"),
-          "enabled 的 hint：「第一次用：填「它的名字」，再发 /说了算 体检…」（≤ 120 字，‼️ 还在）", h)
+    h = SCHEMA["owner_counts"]["hint"]
+    check(h.startswith("QQ 群主说的算数。第一次用：什么都不用填") and "/说了算 体检" in h and len(h) <= 120 and SCHEMA["owner_counts"].get("obvious_hint")
+          and not SCHEMA["enabled"].get("obvious_hint") and SCHEMA["enabled"].get("condition") == {"show_advanced": True},
+          "‼️「第一次用」挪到默认露出的第一项「群主说了算」（先说这一项管什么，再说不用填什么、发 /说了算 体检）；「开启」收进高级项（十.3）", h)
 
 
 # ════════════════════════════ 走真 main.py ════════════════════════════
@@ -687,15 +754,27 @@ async def section_g():
     g1, g2 = p.masker.gid(GID), p.masker.gid(GID2)
     r = await doc(p, ev(OWNER))
     check(r and r.startswith(f"鱼力max · 群管说了算 v{M.VERSION} 体检（AstrBot 4.29.4）："), "群主在群里发 → 回体检（头一行：名字、版本、AstrBot 版本）", r)
-    check(f"{g1} 开着常驻「安静」" in r and g2 not in r, "群主只看全局项和本群的（别的群的常驻档看不到）", r)
+    rep0 = await p._doctor()
+    n_here = sum(1 for x in p._doc_items(rep0, GK) if x["status"] == "info")
+    n_all = sum(1 for x in p._doc_items(rep0, all_=True) if x["status"] == "info")
+    tip = min(2, n_here)  # v0.3.0：群里的体检多列最要紧的 2 条提示（新手先做的在前），「另有」不再数它们
+
+    def rest_ok(text, n):  # 「另有 N 条提示」（列完了就不写提示那一截）
+        line = next((ln for ln in text.splitlines() if ln.startswith("另有 ")), "")
+        return f"另有 {n} 条提示" in line if n else "条提示" not in line
+
+    check(rest_ok(r, n_here - tip) and r.count("【提示】") == tip and g2 not in r and n_all == n_here + 1
+          and r.endswith("面板：WebUI 左侧「扩展功能」→「群管说了算面板」（最上面点开「体检明细」）"),
+          "群主只看全局项和本群的（多列 2 条提示，其余只数个数：本群的常驻档算进去，别的群的不算）；最后一行写面板在哪", (r, n_here, n_all))
     r = await doc(p, ev(ADMIN, group=GID2))
-    check(r and f"{g2} 开着常驻「静音」" in r and g1 not in r, "群管理员在他的群发 → 只看他那个群的", r)
+    check(r and rest_ok(r, n_here - tip) and g1 not in r and "要改的请 AstrBot 管理员在 WebUI 里改" in r,
+          "群管理员在他的群发 → 也只算他那个群的；写明要 AstrBot 管理员在 WebUI 里改", r)
     r = await doc(p, ev(WANG, group="7003"))
     check(r == "体检只给群主、群管理员和 AstrBot 管理员看。", "普通群友 → 被拒", r)
     r = await doc(p, ev(ORANGE, group=""))
     check(r == "体检只给群主、群管理员和 AstrBot 管理员看。", "普通人私聊 → 被拒（私聊里没有群身份）", r)
     r = await doc(p, ev(ASTR, group="", admin=True))
-    check(r and g1 in r and g2 in r, "AstrBot 管理员私聊 → 看全部（两个群的常驻档都在）", r)
+    check(r and rest_ok(r, n_all - min(2, n_all)), "AstrBot 管理员私聊 → 看全部（两个群的常驻档都算进去）", r)
     rep = await p._doctor()
     check({x["scope"] for x in p._doc_items(rep, all_=True)} >= {"global", f"group:{g1}", f"group:{g2}"}
           and {x["scope"] for x in p._doc_items(rep, GK)} == {"global", f"group:{g1}"}
@@ -752,11 +831,11 @@ async def section_h():
         p._doc = None
         s = p._cmd(ev(WANG, "/说了算"), "")
         first = s.split("\n")[0]
-        check(first.startswith(f"鱼力max · 群管说了算 v{M.VERSION} · 本群 · 体检：") and first.endswith("（发 /说了算 体检 看）"),
-              "/说了算 第一行有体检汇总「体检：…（发 /说了算 体检 看）」", first)
+        check(first.startswith(f"鱼力max · 群管说了算 v{M.VERSION} · 本群 · 体检：") and (first.endswith("体检：正常") or first.endswith("（发 /说了算 体检 看）")),
+              "/说了算 第一行有体检汇总「体检：正常」/「体检：有 N 件事要处理……（发 /说了算 体检 看）」", first)
         q = plugin({"owner_counts": False, "admin_counts": False, "astrbot_admin_counts": False}, d="h2")
         first = q._cmd(ev(WANG, "/说了算"), "").split("\n")[0]
-        check("体检：1 项错误" in first, "三个开关全关：头一行写着「1 项错误」", first)
+        check("体检：有 1 件事要处理（发 /说了算 体检 看）" in first, "三个开关全关：头一行写着「有 1 件事要处理」", first)
         pm = q._cmd(ev(ASTR, "/说了算", group="", admin=True), "").split("\n")[0]
         check(pm.startswith(f"鱼力max · 群管说了算 v{M.VERSION} · 体检："), "私聊 /说了算 头一行也有", pm)
         h = q._cmd(ev(WANG, "/说了算 帮助"), "帮助")
@@ -767,7 +846,10 @@ async def section_h():
         here = q._cmd(ev(WANG, "/说了算"), "").split("\n")[0]
         there = q._cmd(ev(WANG, "/说了算", group=GID2), "").split("\n")[0]
         REPLIES.extend([here, there])
-        check("提示" not in here and "1 项提示" in there, "汇总只算全局项和本群的：别的群的常驻档不算进本群（那个群自己算进去）", (here, there))
+        ih = [x["id"] for x in q._doc_items(q._doctor_sync(), GK) if x["status"] == "info"]
+        it = [x["id"] for x in q._doc_items(q._doctor_sync(), GK2) if x["status"] == "info"]
+        check(here.split("体检：", 1)[1] == there.split("体检：", 1)[1] and not [x for x in ih if x.startswith("own.resident")] and [x for x in it if x.startswith("own.resident")],
+              "汇总只算全局项和本群的：别的群的常驻档不算进本群（那个群自己算进去；提示不进第一行）", (here, ih, it))
         await p.terminate()
         await q.terminate()
     finally:
@@ -787,7 +869,7 @@ async def section_i():
     said = LOG.said()
     warn = LOG.said(("warning",))
     check(rep is not None and st(rep, "core.platform") == "skip", "冷启动（平台还没加载）：QQ 那一项先算「查不了」，不报错", rep and one(rep, "core.platform"))
-    check(any("体检【警告】「流式输出」开着" in s for s in warn) and any("体检【警告】装了「主动消息」" in s for s in warn),
+    check(any("体检【建议】「流式输出」开着" in s for s in warn) and any("体检【建议】装了「主动消息」" in s for s in warn),
           "开机日志：问题行（warning，一条一行）", warn[-4:])
     tail = [s for s in said if "体检（开机）：" in s]
     check(len(tail) == 1 and "只读" in tail[0], "开机日志：一行汇总", tail)
@@ -810,7 +892,7 @@ async def section_i():
     check(first.cancelled() and rep2 is not None and st(rep2, "core.platform") == "ok", "平台加载完再跑一次（连着两次只跑最后那次）：QQ 连上了 → 正常")
     said = LOG.said()
     check(any("体检（平台加载完）：" in s for s in said), "平台加载完那次：也写一行汇总", said[-3:])
-    check(not any("体检【警告】「流式输出」开着" in s for s in said), "跟开机那次一样的问题行：10 分钟内不重复记", said)
+    check(not any("体检【建议】「流式输出」开着" in s for s in said), "跟开机那次一样的问题行：10 分钟内不重复记", said)
     check(p._yields is not None, "让路表算过一次就缓存着")
     ctx.all_stars.append(star("astrbot_plugin_quiet_mode"))
     check(one(await p._doctor(force=True), "yield.quiet_mode") is None, "新装的插件：钩子没来之前用缓存（不每次都扫）")
@@ -822,8 +904,10 @@ async def section_i():
     Req.query = {}
     out = await p.web_doctor()
     data = out.get("data") or {}
-    check(out.get("status") == "ok" and set(data) >= {"plugin", "name", "version", "astrbot", "at", "summary", "items", "faq", "yields"},
-          "面板 doctor 接口：结构同三.2，另带 faq（哪里不对）、yields（让路表）", list(data))
+    check(out.get("status") == "ok" and set(data) >= {"plugin", "name", "version", "astrbot", "at", "summary", "items", "headline", "peers"}
+          and "faq" not in data and "yields" not in data and data["headline"] == fk.check_headline(data["summary"], data["items"])
+          and data["peers"]["installed"] == ["主动消息（proactive_chat）"],
+          "面板 doctor 接口（十.2）：结构同三.2，另带 headline（跟 /说了算 第一行同一个函数出）、peers（认得 / 装了的同类插件）", list(data))
     texts = list(strings(data))  # 字（键和值）；at 这种时间戳是数字，不扫
     check(not any(str(k).startswith("_") for x in data["items"] for k in x)
           and not [s for s in texts if re.search(r"\d{5,}", s) or GID in s or any(n in s for n in NAMES.values())],
@@ -836,13 +920,14 @@ async def section_i():
     check(out["data"]["at"] >= at1 and p._doc[0] > M.time.time() - 2, "「重新检查」（refresh=1）：不用 60 秒的缓存")
     Req.query = {}
     snap = p.snapshot()
-    check(set(snap.get("doctor") or {}) >= {"error", "warn", "ok", "skip", "tip", "at"}, "面板 state 带体检条（只有几项错误 / 警告）", snap.get("doctor"))
+    check(set(snap.get("doctor") or {}) == {"error", "warn", "info", "ok", "skip", "at", "headline"}, "面板 state 顺带体检汇总（四级各几项 + 一句话）",
+          snap.get("doctor"))
     await p.terminate()
 
     q = plugin(d="i2", ctx=DocCtx(stars={M.AIGUARD: aiguard()}, plats=[Plat(connected=False)]))
     rep = await q._doctor(force=True)
     check(st(rep, "core.platform") == "warn" and q.context.platform_manager.platform_insts[0].bot.calls == ["get_login_info"],
-          "连接表里没有号：再问一次本机协议端 get_login_info（带超时），没连上 → 警告")
+          "连接表里没有号：再问一次本机协议端 get_login_info（带超时），没连上 → 建议")
     calls = q.context.platform_manager.platform_insts[0].bot.calls
     await q._doctor()
     check(len(calls) == 1, "60 秒内不再问协议端（缓存）")
@@ -851,7 +936,7 @@ async def section_i():
     clear_log()
     await r.initialize()
     rep = await r._boot_task
-    check(st(rep, "core.platform") == "error" and any("体检【错误】没有 QQ（aiocqhttp）平台" in s for s in LOG.said(("warning",))),
+    check(st(rep, "core.platform") == "error" and any("体检【要处理】没有 QQ（aiocqhttp）平台" in s for s in LOG.said(("warning",))),
           "配置里根本没有 QQ 平台 → 开机就报错误（不是「查不了」）")
     await r.terminate()
 
@@ -890,7 +975,8 @@ async def section_k():
         p._saw(GK, WANG, "老王")  # 这次运行见过这个群
         rep = await p._doctor(force=True)
         x = one(rep, "core.session@" + p._log_key(GK)[-6:])
-        check(x and "关了本插件" in x["title"] and "4.29.4：WebUI「自定义规则」（会话管理）里关的" in x["now"]
+        check(x and "关了本插件" in x["title"] and "4.29.4：WebUI 左侧「自定义规则」里关的" in x["now"]
+              and x["where"] == "自定义规则 → 编辑规则 → 插件配置 →「禁用的插件」"
               and x["scope"] == f"group:{p.masker.gid(GID)}" and api.sp.reads >= 1,
               "4.29.4（没有 context.agent）：WebUI「自定义规则」里按会话关了本插件的群 → 体检报出来（读 sp；以前这一项直接不出）", x)
         p._sess = None
@@ -917,7 +1003,7 @@ async def section_k():
     q._saw(GK, WANG, "老王")
     rep = await q._doctor(force=True)
     x = one(rep, "core.session@" + q._log_key(GK)[-6:])
-    check(x and "关了本插件" in x["title"] and "plugin_set" in x["now"] and "可用插件" in x["where"],
+    check(x and "关了本插件" in x["title"] and "配置文件 → 插件" in x["now"] and x["where"] == "配置文件 →「插件」",
           "这个群走的那份配置文件没勾本插件（plugin_set）→ 也报（两版都查）", x)
     await q.terminate()
 

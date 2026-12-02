@@ -29,6 +29,9 @@ KNOWN = (
         "title": "装了「主动消息」：它主动发的话本插件拦不住",
         "what": "它到点自己调模型、直接把话发到群里，不经过 AstrBot 的模型请求和发送前那一步：群管让它安静 / 静音了，它照样冒话。",
         "off": "不想要就关掉「群聊全局配置 → 启用群聊全局主动消息功能」，或者把这个群从「群聊会话 UMO 列表」里拿掉。",
+        "quiet_title": "装了「主动消息」：它往群里主动发话的功能关着",
+        "quiet_now": "「群聊全局配置 → 启用群聊全局主动消息功能」关着（它默认关），或者「群聊会话 UMO 列表」是空的：现在不往群里主动发话"
+                     "（开了以后它发的本插件拦不住）",
     },
     {
         "key": "qqmind",
@@ -38,7 +41,7 @@ KNOWN = (
         "title": "装了 qqmind：它攒批 / 随机读时直接发的话本插件拦不住",
         "what": "高级档的「攒批 / 随机读」是它自己调模型、直接用 OneBot 发群消息，不经过 AstrBot 的模型请求和发送前那一步："
                 "群管让它安静了，它攒够一批照样回。",
-        "off": "「群聊套餐档位」选 light（只@），或者高级档的「高级档读取方式」选 at_only。",
+        "off": "「群聊套餐档位」填 light（只@），或者高级档的「高级档读取方式」填 at_only（这两项是手填的）。",
     },
     {
         "key": "self_evolution",
@@ -48,6 +51,8 @@ KNOWN = (
         "title": "装了「自我进化」：它的主动插嘴本插件拦不住",
         "what": "「主动插嘴」是它自己看群、自己调模型、直接发的，不经过 AstrBot 的模型请求和发送前那一步：群管让它安静了，它照样插嘴。",
         "off": "不想要就关掉「社交参与 → 启用主动插嘴」。",
+        "quiet_title": "装了「自我进化」：它的主动插嘴关着",
+        "quiet_now": "「社交参与 → 启用主动插嘴」关着（它默认关）：现在不主动插嘴（开了以后它插的嘴本插件拦不住）",
     },
     {
         "key": "private_companion",
@@ -56,7 +61,7 @@ KNOWN = (
         "kind": DIRECT,
         "title": "装了「我会永远陪着你」：它的主动联系本插件拦不住",
         "what": "它按自己的计划主动联系、直接发消息，不经过 AstrBot 的模型请求和发送前那一步：群管让它安静了，它的主动消息照发。",
-        "off": "在它的「陪伴小屋」里关掉这个群的主动联系，或者从「账号与会话 → 群聊目标列表」里拿掉这个群。",
+        "off": "在它的「陪伴小屋」里关掉这个群的主动联系，或者在「陪伴小屋 → 账号与会话」里把这个群拿掉。",
     },
     {
         "key": "shutup",
@@ -66,7 +71,7 @@ KNOWN = (
         "title": "装了「闭嘴」插件：两套「闭嘴」各管各的",
         "what": "它有自己的闭嘴指令（默认谁说都算：「需要管理员权限」默认关），还给模型一个让自己闭嘴的工具；跟本插件互相不知道："
                 "它那层 /说了算 看不到，「可以说话了」也解不开。",
-        "off": "想只听群管的：打开「需要管理员权限」，或者把它的闭嘴指令清空、闭嘴交给本插件。",
+        "off": "想只听群管的：打开「需要管理员权限」，或者把「闭嘴/说话指令设置 → 闭嘴指令设置 →「闭嘴指令列表」」清空、闭嘴交给本插件。",
     },
     {
         "key": "quiet_mode",
@@ -108,6 +113,44 @@ KNOWN = (
 )
 
 FIELDS = ("key", "name", "needles", "kind", "title", "what", "off")
+TALKS = ("proactive_chat", "self_evolution")  # 读得到它的配置、看得出那个功能开没开的（talks_on）
+
+
+def _pb(v):
+    """照 self_evolution 的 _parse_bool：bool 照用；字符串 true / 1 / yes / on 算开；别的按默认（关）"""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "1", "yes", "on")
+    return False
+
+
+def talks_on(key, cfg):
+    """直接发消息的那几家，那个功能现在开没开（只读它的配置，排查表 groupadmin 35 / 37）→ True / False；不认得 / 读不到 → None（照报建议）。
+    proactive_chat：「群聊全局配置」（group_settings）的「启用群聊全局主动消息功能」（enable，它默认关）开着、而且「群聊会话 UMO 列表」
+      （session_list）不空，才往群里主动发（照它 core/services/config_service.py 的 _get_typed_session_config：两样缺一样就没有会话配置）；
+    self_evolution：「社交参与」（engagement）的「启用主动插嘴」（interject_enabled，默认关；老的平铺键 interject_enabled 也认，照它 config.py）"""
+    if key not in TALKS or cfg is None or not callable(getattr(cfg, "get", None)):
+        return None
+    try:
+        if key == "proactive_chat":
+            g = cfg.get("group_settings", {})
+            if g is None:
+                g = {}
+            if not isinstance(g, dict):
+                return None
+            if not g.get("enable", False):
+                return False
+            lst = g.get("session_list", [])
+            if not isinstance(lst, (list, tuple)):
+                return None
+            return any(isinstance(x, str) and x for x in lst)
+        e = cfg.get("engagement", {})
+        if isinstance(e, dict) and "interject_enabled" in e:
+            return _pb(e.get("interject_enabled"))
+        return _pb(cfg.get("interject_enabled", False))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def detect(find):

@@ -612,7 +612,8 @@ def static_checks():
     check(not bad and len(fb) <= 1, "README 里 6 位以上的数字只在「反馈」一节（作者定的公开反馈群号，最多一个）",
           bad[:5] or f"「反馈」一节里有 {len(fb)} 个不同的长数字")
     html = (ROOT / "views" / "panel" / "index.html").read_text(encoding="utf-8")
-    check("data-ref" in html and "g.ref" in html and "h.ref" in html and "g.show" in html
+    # v0.3.0 起按钮用外壳的 P.btn(文字, {op, ref})：body 里只带 ref
+    check(re.search(r"ref:\s*g\.ref", html) and re.search(r"ref:\s*h\.ref", html) and "g.show" in html
           and not re.search(r"\bg\.(gk|gid)\b|\bh\.uid\b|data-gk|data-uid", html), "面板页：按钮只带 ref，显示用 show（没有 gk / gid / uid）")
     sch = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
     lr = sch.get("log_raw") or {}

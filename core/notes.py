@@ -415,7 +415,13 @@ def status_lines(store, gk, now, tz=None, show=None, ignore=True):
     temps = [r for r in c if not r.get("resident")]
     res = next((r for r in c if r.get("resident")), None)
     rule = {"quiet": "只回 @ 和引用", "mute": "只有群主 / 管理员 @ 才回"}
-    if temps:
+    eff = store.mode(gk, now)
+    if eff is not None and eff.get("all"):  # 「所有群」那一层（面板「这一阵」设的）比这个群自己的严：先写它，这个群自己的写在下面
+        out.append(f"现在：{MODE_NAME[eff['mode']]}（{who(eff.get('role'), eff.get('name'), show)}设的，所有群一起，"
+                   f"{_till(eff['until'], now, tz)}）—— {rule[eff['mode']]}")
+        if temps:
+            out.append(f"　这个群自己的：{_layer(temps[0], now, tz, show)}")
+    elif temps:
         m = temps[0]
         out.append(
             f"现在：{MODE_NAME[m['mode']]}（{who(m.get('role'), m.get('name'), show)} {hhmm(m.get('t'), now, tz)} 设的，"

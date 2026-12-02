@@ -169,7 +169,7 @@ def plugin_lines(text):
 
 def boot_doctor_ok(text):
     lines = [ln for ln in plugin_lines(text) if "体检【" in ln or "体检（开机）" in ln or "体检（平台加载完）" in ln]
-    bad = [ln for ln in lines if not ("体检【错误】" in ln or "体检【警告】" in ln or "体检（开机）：" in ln or "体检（平台加载完）：" in ln)]
+    bad = [ln for ln in lines if not ("体检【要处理】" in ln or "体检【建议】" in ln or "体检（开机）：" in ln or "体检（平台加载完）：" in ln)]
     return lines, bad
 
 
@@ -654,7 +654,8 @@ async def main():
 
         # ═════════ K 禁言字段兼容 ═════════
         print("\n[K 禁言字段兼容（这个假 QQ：群列表不带 group_all_shut，它的禁言给剩余秒数 shut_up_time）]")
-        ok = await wait_for(lambda: {int(p.get("group_id") or 0) for a, p, _t in qq.acts if a == "get_group_info"} >= {G1, G2, G3, G4}, 30)
+        ok = await wait_for(lambda: {int(p.get("group_id") or 0) for a, p, _t in qq.acts if a == "get_group_info"} >= {G1, G2, G3, G4}
+                            and "查了一遍各个群的禁言" in log_text(), 30)  # 那行日志在最后一个 get_group_info 回来以后才写：一起等
         check(ok and any(a == "get_group_list" for a, _p, _t in qq.acts) and "查了一遍各个群的禁言" in log_text(),
               "查所有群的禁言时，群列表不带全员禁言的字段 → 每个群补调了一次 get_group_info", [a for a, _p, _t in qq.acts][:20])
         got, _, _ = await ask(G2, WANG, "你好", at_bot=True)
@@ -788,12 +789,17 @@ async def main():
         got2 = await qq.wait_reply(G1, s0, 40, pred=lambda t: "定时提醒ft" in t)
         check(got and got2, "模型用 future_task 约的提醒（群友 @ 它约的）：到点那一轮在安静的群里照常说", (got[-2:], cron_calls))
         s0, m0 = len(qq.sent), mark()
+        b0 = int(row_of(await state(), G2).get("blocked_n") or 0)
         made, ran = await cron_run(G2, "ba")
         await asyncio.sleep(6 * SLOW)
         lt = since(m0)
+        b1 = int(row_of(await state(), G2).get("blocked_n") or 0)
+        # 日志「同一个群同一个原因一分钟只记一行」：K 段刚记过「它被禁言着」不到一分钟时这一行不出 → 看「今天拦下」多了一条也算
         check(made and not [x for x in qq.sent[s0:] if x[0] == G2]
-              and (f"{G(G2)} 它被禁言着 → 定时任务这一轮不跑" in lt or f"{G(G2)} 它被禁言着 → 模型用 send_message_to_user 要发的那条清掉了" in lt),
-              "被禁言的群：定时任务拦下（4.30 在入口就不跑；4.29.4 定时任务只走工具钩子，发的那条清掉）", (made, ran, lt[-600:]))
+              and (f"{G(G2)} 它被禁言着 → 定时任务这一轮不跑" in lt or f"{G(G2)} 它被禁言着 → 模型用 send_message_to_user 要发的那条清掉了" in lt
+                   or b1 > b0),
+              "被禁言的群：定时任务拦下（4.30 在入口就不跑；4.29.4 定时任务只走工具钩子，发的那条清掉）：日志里有，或者「今天拦下」多了一条",
+              (made, ran, b0, b1, lt[-600:]))
         await ask(G3, OWNER, "/说了算 静音 2小时")
         s0 = len(qq.sent)
         made, ran = await cron_run(G3, "ma")
@@ -927,7 +933,7 @@ async def main():
               "spend：失败次数记上了、写着停到几点（失败的不占名额）", row)
         doc = await api_get("doctor", {"refresh": "1"})
         it = next((x for x in doc.get("items") or [] if x.get("id") == "spend.judge"), {})
-        check(it.get("status") == "warn" and "连续失败" in str(it.get("title")), "体检：「问模型连续失败，先停着」（黄）", it)
+        check(it.get("status") == "warn" and "连续失败" in str(it.get("title")), "体检：「问模型连续失败，先停一会儿」（建议，黄）", it)
 
         # ═════════ 重启前：设一个常驻档，看重启以后还在 ═════════
         await ask(G4, OWNER, "/说了算 常驻 静音")
@@ -954,9 +960,9 @@ async def main():
         check(ok, "（准备）重启以后插件又加载了")
         ok = await wait_for(lambda: "体检（平台加载完）：" in log_text(1), 45)
         lines, badb = boot_doctor_ok(log_text(1))
-        check(ok and any("体检【警告】「流式输出」开着" in ln for ln in lines) and not badb,
+        check(ok and any("体检【建议】「流式输出」开着" in ln for ln in lines) and not badb,
               "开机日志只有问题行（【错误】/【警告】和一行汇总），报了「流式输出」开着", badb[:3] or lines[:4])
-        check(any("体检【警告】问模型连续失败，先停着" in ln for ln in lines), "问模型的熔断落了盘：重启以后还停着（开机体检照样报）", lines[:4])
+        check(any("体检【建议】问模型连续失败，先停一会儿" in ln for ln in lines), "问模型连续失败先停的记录落了盘：重启以后还停着（开机体检照样报）", lines[:4])
         got, _, _ = await ask(G1, OWNER, "/说了算 体检")
         r = got[-1][1] if got else ""
         check(got and "「流式输出」开着" in r and "体检（AstrBot" in r and not leaks(r), "群主 /说了算 体检：看得到流式那条警告，回复里没有测试号码", got)

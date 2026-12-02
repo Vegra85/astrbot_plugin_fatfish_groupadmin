@@ -5,7 +5,8 @@
 - 群名默认打码（统一做法一.2、四.4）：前 2 个字 + …，不超过 2 个字的只留第 1 个字（+ …）。fishkit 1.1.1 没有这个函数，先放这里。
   「显示完整号码」开着时才给完整群名（full_group_name：压成一行、去掉控制字符、最多 60 个字）。
 - 群列表排序：有状态的 > 今天拦过的 > 其他。同一档里：有状态的按传进来的顺序，今天拦过的按条数多的在前，其他按群名、编号。
-- 花费表（四.5）：用途 | 用哪个模型 | 今天 次数 / 上限 | 今天 token（输入 / 命中缓存 / 输出）| 估算 $ | 7 天 | 30 天 | 失败 / 熔断。
+- 花费表（四.5；v0.3.0 起面板外壳只画四列「用途 | 今天 次数 / 上限 | 今天 token | 近 7 天次数」，读 brief / rows / money / notes，
+  老字段留着）：用途 | 用哪个模型 | 今天 次数 / 上限 | 今天 token（输入 / 命中缓存 / 输出）| 估算 $ | 7 天 | 30 天 | 失败 / 连续失败先停。
   决策模型那一路拿不到 token 数：token 和钱写「—（只记次数）」。数据是 fishkit CostLedger 的 days（每天一条汇总，只有数字）：
   这个插件的账本只有 judge 一个用途，按模型分的（days[天]["models"]）就是 judge 的；models 里的 calls 连失败的那次也算
   （失败不扣名额：插件退的是 by 里的次数），所以成功的次数 = calls - fail。
@@ -19,10 +20,10 @@ from .when import hhmm
 
 ELL = "…"
 COUNT_ONLY = "—（只记次数）"
-NOTE = "默认不额外调模型；只有「拿不准时问一次模型」（默认关）会调。"
+NOTE = "默认不额外调模型；只有「规则拿不准时问一次模型（默认关）」开了才会调。"
 AFTER_CAP = "到上限以后：不再问，规则拿不准的照旧不改"
-USE = "拿不准时问一次模型（judge）"
-COLS = ("用途", "用哪个模型", "今天 次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算 $", "7 天", "30 天", "失败 / 熔断")
+USE = "拿不准时问一次模型"
+COLS = ("用途", "用哪个模型", "今天 次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算 $", "7 天", "30 天", "失败 / 连续失败先停")
 DECISION = "decision"  # fishkit 记决策模型那一路用的模型名
 RECENT_MAX = 10
 _CTRL = re.compile("[\x00-\x1f\x7f​-‏‪-‮⁦-⁩]")
@@ -175,6 +176,7 @@ def _row(key, model, models, days, today, *, count_only, cap, prices, brk, price
         "today_text": f"{fmt_count(t['calls'])} / {fmt_count(cap)}" if cap is not None else fmt_count(t["calls"]),
         "fail_text": f"失败 {fmt_count(t['fail'])} 次 · {_brk_text(brk)}",
         "after_cap": AFTER_CAP,
+        "paused": str((brk or {}).get("until_text") or ""),  # 面板外壳：连续失败、停到几点（没停 → ""）
     }
     if count_only:
         row.update(tokens=None, tokens_text=COUNT_ONLY, usd=None, usd_text=COUNT_ONLY)
@@ -199,7 +201,7 @@ def spend_table(days, today, *, prices, cap, cap_chat, provider="", on=False, de
     """花费页（四.5）的数据 → {"note", "on", "on_text", "cols", "rows", "today_calls", "cap", "summary", "cap_note", "price_text"}。
     days：fishkit CostLedger 的 d["days"]；today：「2026-11-27」（按 AstrBot 的时区算好）；prices：{miss, hit, out}；
     cap / cap_chat：每天最多几次（合计）/ 退到对话模型时合计满几次就不再问；provider：配置里指定的模型（空 = 先决策模型再对话模型）；
-    breakers：{"decision": {fails, until_text}, "llm": {...}}（熔断）。
+    breakers：{"decision": {fails, until_text}, "llm": {...}}（连续失败先停一会儿）。
     行：决策模型（只记次数）、对话模型 / 指定的模型；配了指定的模型以后，30 天里用过的别的模型另起一行「以前用过」"""
     breakers = breakers or {}
     prices = dict(prices or {})
@@ -210,7 +212,7 @@ def spend_table(days, today, *, prices, cap, cap_chat, provider="", on=False, de
     pv = _one(provider, 40)
     rows = []
     if not pv or DECISION in seen:
-        name = "AstrBot 决策模型" + ("" if decision_api else "（这个 AstrBot 没有：退到下一行）")
+        name = "AstrBot 的判断模型（模型提供商 → 判断）" + ("" if decision_api else "（这个 AstrBot 没有：退到下一行）")
         rows.append(_row("decision", name if not pv else name + "（以前用过）", [DECISION], days, today, count_only=True,
                          cap=cap if not pv else None, prices=prices, brk=breakers.get("decision"), priced=priced))
     if pv:
@@ -222,7 +224,7 @@ def spend_table(days, today, *, prices, cap, cap_chat, provider="", on=False, de
                              rest, days, today, count_only=False, cap=None, prices=prices, brk=None, priced=priced))
     else:
         ids = "、".join(scrub(_one(m, 24)) for m in others[:3]) + ("等" if len(others) > 3 else "")
-        rows.append(_row("llm", "这个群的对话模型" + (f"（用过：{ids}）" if ids else "（决策模型没配 / 没答上来时才问）"), others,
+        rows.append(_row("llm", "这个群的对话模型" + (f"（用过：{ids}）" if ids else "（判断模型没配 / 没答上来时才问）"), others,
                          days, today, count_only=False, cap=cap_chat, prices=prices, brk=breakers.get("llm"), priced=priced))
     total = feature_calls(days, today, "judge")
     priced_rows = [r for r in rows if not r["count_only"]]
@@ -233,7 +235,7 @@ def spend_table(days, today, *, prices, cap, cap_chat, provider="", on=False, de
     elif priced:
         summary = f"今天额外花了约 {fmt_usd(usd_today)}（只算本插件自己调的模型，不含正常回话）"
         if dec_today:
-            summary += f"；决策模型那 {fmt_count(dec_today)} 次拿不到 token 数，没算进去"
+            summary += f"；判断模型那 {fmt_count(dec_today)} 次拿不到 token 数，没算进去"
         summary += "。"
     else:
         summary = "没填价格：只显示 token。"
@@ -241,12 +243,16 @@ def spend_table(days, today, *, prices, cap, cap_chat, provider="", on=False, de
         f"；退到对话模型时合计满 {fmt_count(cap_chat)} 次就不再问对话模型（对话模型往往最贵）" if not pv and cap_chat < cap else "")
         + "。失败（超时、出错）的不占名额，连续失败 5 次停 10 分钟。")
     if not cap:
-        cap_note = "每天最多 0 次（配置）：不问。"
+        cap_note = "「拿不准时问模型：每天最多几次」填了 0：不问。"
     p = {k: prices.get(k) for k in ("miss", "hit", "out")}
+    on_text = f"现在：开着（每天最多 {fmt_count(cap)} 次）" if on else "现在：关着（默认）—— 不额外调模型"
     return {
         "note": NOTE,
+        "brief": {"calls": total, "cap": cap, "money": "", "off": not on},  # 状态块第二行最后那一项（钱 main.py 按 ¥ 填）
+        "money": "",  # 合计那一行「约 ¥x」：main.py 填（这里不 import fishkit）
+        "notes": [on_text, cap_note],
         "on": bool(on),
-        "on_text": (f"现在：开着（每天最多 {fmt_count(cap)} 次）" if on else "现在：关着（默认）—— 不额外调模型"),
+        "on_text": on_text,
         "cols": list(COLS),
         "rows": rows,
         "today_calls": total,

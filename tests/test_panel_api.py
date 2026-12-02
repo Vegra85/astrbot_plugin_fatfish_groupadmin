@@ -13,8 +13,12 @@
   F op=resident（quiet / mute / off）、unresident 照旧；op=unignore / unhush / clear / unban；不认识的 op、过期的 ref → error
   G 每次写操作都记一条打码的审计（「最近发生的」+ 日志）；面板不改配置
   H known_groups：get_group_list 缓存 10 分钟，打开面板（open=1）才取、轮询不打 QQ、期间不重复调；refresh_groups 才刷新
-  I spend 接口：表头、「默认不额外调模型」那句、每行「到上限以后」、7 天 / 30 天、熔断
-  J 页面：没有外网资源、没有 localStorage / sessionStorage；四个标签页、顶栏、体检条、页脚那句、黄条、15 秒轮询、等桥 5 秒
+  I spend 接口：表头、「默认不额外调模型」那句、每行「到上限以后」、7 天 / 30 天、连续失败先停；面板外壳要的 brief / money / notes / paused
+  J 页面（v0.3.0 起用共用的面板外壳 fishkit_panel.js，统一做法十.2）：index.html 只引同目录的 fishkit_panel.js（相对路径）、
+    调 FishPanel.mount；不引外网、不用浏览器存储；没有「体检 / 花费 / 哪里不对」页签；「最有用的那一块」只列有状态的群；
+    外壳里有顶栏、页脚那句、黄条、显示完整号码、x 秒前更新、轮询 10～20 秒、等桥 5 秒
+  N 统一做法十一：「这一阵」（所有群 / 单个群 / 别理他：设、真生效、群主撤不掉、撤销、到点恢复、重启还在）、面板改配置
+    （set_conf：白名单、按 schema 校验、save_config 不重载、审计、被配置弹窗盖回去时提示）、体检每一条的「去改」（go）
   K 整个文件：日志和默认（不带 full=1）的接口返回里没有号码、没有名字和完整群名
 号码都是编的（5 位以内），名字、群名也是编的。
 """
@@ -270,9 +274,14 @@ def section_a():
     t = P.spend_table(days, today, prices=prices, cap=100, cap_chat=30, on=True,
                       breakers={"llm": {"fails": 5, "until_text": "14:30"}, "decision": {"fails": 0, "until_text": ""}})
     dec, llm = t["rows"][0], t["rows"][1]
-    check(t["note"] == "默认不额外调模型；只有「拿不准时问一次模型」（默认关）会调。" and t["cols"] == list(P.COLS)
-          and P.COLS == ("用途", "用哪个模型", "今天 次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算 $", "7 天", "30 天", "失败 / 熔断"),
-          "表头八列、表上面那句「默认不额外调模型；只有……会调」", t["cols"])
+    check(t["note"] == "默认不额外调模型；只有「规则拿不准时问一次模型（默认关）」开了才会调。" and t["cols"] == list(P.COLS)
+          and P.COLS == ("用途", "用哪个模型", "今天 次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算 $", "7 天", "30 天", "失败 / 连续失败先停"),
+          "表头八列（老字段留着）、表上面那句「默认不额外调模型；只有……会调」", t["cols"])
+    check(t["brief"] == {"calls": 5, "cap": 100, "money": "", "off": False} and t["money"] == ""
+          and t["notes"] == ["现在：开着（每天最多 100 次）", t["cap_note"]] and llm["paused"] == "14:30" and dec["paused"] == ""
+          and P.USE == "拿不准时问一次模型",
+          "面板外壳要的：brief（今天几次 / 上限，钱 main.py 按 ¥ 填）、notes、每行 paused（连续失败停到几点）；用途不带英文键名",
+          (t["brief"], t["notes"], llm["paused"]))
     check(dec["key"] == "decision" and dec["count_only"] and dec["tokens_text"] == "—（只记次数）" and dec["usd_text"] == "—（只记次数）"
           and dec["tokens"] is None and dec["usd"] is None and dec["today"] == {"calls": 3, "fail": 1} and dec["today_text"] == "3 / 100",
           "决策模型那一路：token 和钱写「—（只记次数）」；次数 = 成功的（失败那次不占名额，另记失败）", dec)
@@ -283,8 +292,8 @@ def section_a():
           "7 天 / 30 天：按天加起来（30 天以前的不算）", (dec["d7"], llm["d7"], llm["d30"]))
     check(all(r["after_cap"] == "到上限以后：不再问，规则拿不准的照旧不改" for r in t["rows"]), "每行都写「到上限以后：不再问，规则拿不准的照旧不改」")
     check("停到 14:30" in llm["fail_text"] and "连续失败 5 次" in llm["fail_text"] and dec["fail_text"] == "失败 1 次 · 没停",
-          "失败 / 熔断：今天失败几次、停没停", (llm["fail_text"], dec["fail_text"]))
-    check(t["summary"].startswith("今天额外花了约 <$0.0001（只算本插件自己调的模型，不含正常回话）") and "决策模型那 3 次拿不到 token 数" in t["summary"]
+          "失败 / 连续失败先停：今天失败几次、停没停", (llm["fail_text"], dec["fail_text"]))
+    check(t["summary"].startswith("今天额外花了约 <$0.0001（只算本插件自己调的模型，不含正常回话）") and "判断模型那 3 次拿不到 token 数" in t["summary"]
           and t["today_calls"] == 5 and t["on"] and t["on_text"].startswith("现在：开着"), "表上面一句：今天额外花了多少（决策模型那几次没算进去）", t["summary"])
     t2 = P.spend_table(days, today, prices={"miss": 1, "hit": 0.5, "out": 2}, cap=100, cap_chat=30)
     check(abs(t2["rows"][1]["usd"] - (240 * 1 + 40 * 2) / 1e6) < 1e-12 and t2["rows"][1]["usd_text"] == "$0.0003",
@@ -298,6 +307,7 @@ def section_a():
     t5 = P.spend_table({}, today, prices=prices, cap=100, cap_chat=30)
     check(t5["summary"] == "今天没额外调模型。" and not t5["on"] and t5["on_text"] == "现在：关着（默认）—— 不额外调模型"
           and [r["key"] for r in t5["rows"]] == ["decision", "llm"], "没调过：两行都在（都是 0），写「今天没额外调模型」", t5["summary"])
+    check(t5["brief"] == {"calls": 0, "cap": 100, "money": "", "off": True}, "默认关着：brief.off（状态块写「默认不额外调模型」）", t5["brief"])
     big = int("1" * 6) + 23455  # 运行时拼出来的大数（文件里不写 6 位以上的数）
     t6 = P.spend_table({today: {"by": {"judge": {"calls": 1}}, "models": {"p" + "9" * 6: {"calls": 1, "in": big, "hit": big, "out": big}}}},
                        today, prices={"miss": 100, "hit": 100, "out": 100}, cap=100, cap_chat=30)
@@ -367,8 +377,8 @@ async def section_b():
     check(d["version"] == M.VERSION and d["name"] == "鱼力max · 群管说了算" and d["astrbot"] == "4.29.4" and d["enabled"] is True,
           "顶栏：插件版本、AstrBot 版本（astrbot.core.config.default.VERSION）、总开关", (d["version"], d["astrbot"]))
     doc = d.get("doctor") or {}
-    check(set(doc) >= {"error", "warn", "ok", "skip", "tip", "at", "top"} and isinstance(doc["top"], list)
-          and all(set(x) == {"status", "tip", "title"} for x in doc["top"]), "体检条：几项错误 / 警告 + 最要紧的几条标题", doc)
+    check(set(doc) == {"error", "warn", "info", "ok", "skip", "at", "headline"} and isinstance(doc["headline"], str) and doc["headline"],
+          "state 顺带体检汇总：四级各几项 + 一句话状态（面板外壳的状态块读 doctor 接口）", doc)
     old = (await get(p, "state"))["data"]
     check(old["groups"][0]["ref"] == d["groups"][0]["ref"] and "msg" not in old, "同一个群每次给的 ref 一样（页面上的按钮一直认得）")
     p2 = plugin({"enabled": False}, d="b2")
@@ -468,7 +478,7 @@ async def section_e():
           "审计：「群#xxxx 面板里设了「安静」30 分钟（到 …）」（打码）", new)
     out = await post(p, {"op": "set", "ref": r3["ref"], "mode": "mute", "minutes": 600})
     m = p.store.mode(GK3)
-    check(out["status"] == "ok" and m["mode"] == "mute" and 7190 < m["until"] - M.time.time() <= 7200 and "按「最长多久」截了" in out["message"]
+    check(out["status"] == "ok" and m["mode"] == "mute" and 7190 < m["until"] - M.time.time() <= 7200 and "按「安静 / 静音最长几小时」截了" in out["message"]
           and "原来是AstrBot 管理员「面板」设的「安静」" in p.store.log[-1]["text"], "600 分钟超过 max_hours（2 小时）→ 按 2 小时截，回的那句写明；审计写原来是什么",
           (m, out.get("message"), p.store.log[-1]["text"]))
     out = await post(p, {"op": "set", "ref": r3["ref"], "mode": "quiet"})
@@ -503,7 +513,7 @@ async def section_e():
     q.store.put_mode(GK1, "quiet", now + 600, 2, OWNER, "阿木", "群主", "安静", now)
     g = row_of((await get(q, "state"))["data"], G1, q)
     out = await post(q, {"op": "set", "ref": g["ref"], "mode": "mute", "minutes": 5})
-    check(out["status"] == "error" and "总开关关着" in out["message"] and q.store.mode(GK1)["mode"] == "quiet", "总开关关着：不让设（设了也不生效）", out)
+    check(out["status"] == "error" and "「开启 鱼力max · 群管说了算」关着" in out["message"] and q.store.mode(GK1)["mode"] == "quiet", "总开关关着：不让设（设了也不生效）", out)
     out = await post(q, {"op": "clear", "ref": g["ref"]})
     check(out["status"] == "ok" and q.store.mode(GK1) is None, "总开关关着也能解除（清掉以前设的）")
     await q.terminate()
@@ -680,7 +690,7 @@ async def section_h():
         await r.terminate()
         none = plugin({}, d="h4", plats=[])
         out = await get(none, "state", open=1)
-        check(out["status"] == "ok" and out["data"]["known"]["why"] == "没有 QQ（aiocqhttp）平台", "没有 QQ 平台：写明", out["data"].get("known"))
+        check(out["status"] == "ok" and out["data"]["known"]["why"].startswith("没有 QQ（aiocqhttp）平台") and "WebUI 左侧「机器人」" in out["data"]["known"]["why"], "没有 QQ 平台：写明（还写了去哪加）", out["data"].get("known"))
         await none.terminate()
     finally:
         M.time.time = real
@@ -723,7 +733,12 @@ async def section_i():
     r = plugin({}, d="i3")
     out = await get(r, "doctor")
     dd = out.get("data") or {}
-    check(out["status"] == "ok" and dd.get("faq") and dd.get("items") and not leaks(list(strings(dd))), "doctor 接口照旧（B7 的结构 + 哪里不对 + 让路表）")
+    check(out["status"] == "ok" and dd.get("items") and set(dd.get("summary") or {}) == {"error", "warn", "info", "ok", "skip"}
+          and isinstance(dd.get("headline"), str) and dd["headline"] and isinstance(dd.get("peers"), dict)
+          and len(dd["peers"].get("known") or []) == len(M.YT.KNOWN) and "faq" not in dd and "yields" not in dd
+          and not leaks(list(strings(dd))),
+          "doctor 接口（十.2）：三.2 的结构 + headline + peers（认得 / 装了的同类插件）；不再带整张「哪里不对」表和让路表",
+          {k: dd.get(k) for k in ("summary", "headline")})
     await r.terminate()
     clear_log()
 
@@ -785,35 +800,213 @@ async def section_m():
     clear_log()
 
 
+# ════════════════════════════ N 统一做法十一：这一阵、面板改配置、体检的「去改」════════════════════════════
+class SaveConf(dict):
+    """假的 AstrBotConfig：save_config 记次数（面板改配置走它；两版都不重载插件）"""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.saves = 0
+
+    def save_config(self, replace_config=None):
+        self.saves += 1
+
+
+def plugin_conf(conf, d, bot=None, admins=()):
+    DATA[0] = TMP / d
+    ctx = PanelCtx(plats=[Plat(bot)] if bot is not None else [], admins=admins)
+    return M.FatfishGroupAdmin(ctx, conf)
+
+
+async def section_n():
+    print("\n[N 统一做法十一：「这一阵」（所有群 / 单个群 / 别理他：到点恢复、撤销、重启还在）、面板改配置（白名单、save_config 不重载）、体检的「去改」]")
+    conf = SaveConf({"max_hours": 24, "quiet_default_min": 30, "names": ["小鱼"], "use_llm": False, "judge_daily_max": 100})
+    p = plugin_conf(conf, "n", bot=Bot(), admins=[LIU])
+    now = M.time.time()
+    d = (await get(p, "state", open=1))["data"]
+    check(d["holds"] == {"rows": [], "n": 0} and d["all"] is None and d["conf_overridden"] == []
+          and d["hold_cfg"]["hours"] == [0.5, 1, 2, 4, 8, 24, "morning"] and d["hold_cfg"]["default"] == 0.5,
+          "state 带「这一阵」要的：现在没有临时设置；时长档 = 没说多久时的默认时长（30 分钟）+ 1/2/4/8/24 小时 + 到明早 8 点（跟配置走）",
+          {k: d.get(k) for k in ("holds", "all", "hold_cfg", "conf_overridden")})
+    r4 = row_of(d, G4, p)
+    check(r4 and any(g["ref"] == r4["ref"] for g in d["seen"]), "选群下拉（seen）：群列表里的群也在，ref 跟按钮用的一样", d["seen"][:2])
+
+    print("  —— 所有群安静 2 小时（fk.Holds，*）")
+    n0 = len(p.store.log)
+    clear_log()
+    out = await post(p, {"op": "hold", "kind": "quiet", "scope": "*", "hours": 2})
+    dd = out["data"]
+    check(out["status"] == "ok" and dd["msg"].startswith("好了：所有群安静，到 ") and "（2 小时）自己恢复。" in dd["msg"]
+          and dd["msg"].endswith("群主、群管理员在群里撤不掉；要撤点「这一阵」里的「撤销」。") and dd["undo"] == {"op": "unhold", "id": "quiet|*"},
+          "设好了：回执写到几点、谁撤不掉、怎么撤；带撤销", dd.get("msg"))
+    rows = dd["holds"]["rows"]
+    check(len(rows) == 1 and rows[0]["where"] == "所有群" and rows[0]["what"] == "安静" and 7100 < rows[0]["left"] <= 7200
+          and rows[0]["undo"] == {"op": "unhold", "id": "quiet|*"} and dd["all"]["mode"] == "quiet",
+          "「现在临时生效的」列出来（所有群 · 安静 · 到几点 · 还剩多久 · 撤销）；state.all 给「有状态的群」那一块第一行", rows)
+    new = [e["text"] for e in list(p.store.log)[n0:]]
+    check(new and new[0].startswith("所有群：面板设了「安静」，到 ") and not leaks(new) and any(new[0] in s for s in LOG.said()),
+          "设：记一笔「最近发生的」+ 一行日志（打码，只有「所有群」）", new)
+    m4 = p.store.mode(GK4)
+    check(m4 and m4["mode"] == "quiet" and m4.get("all") and p.group_state(G4)["mode"] == "quiet"
+          and p.may_speak(G4, WANG, addressed=False) == (False, "群管让它安静着") and p.may_speak(G4, WANG, addressed=True) == (True, ""),
+          "所有群那层真的生效：没记录的群也在安静（只回 @）；group_state / may_speak（兄弟插件问的）也认", (m4, p.group_state(G4)))
+    check(p.store.groups_with_state() == [] or GK4 not in p.store.groups_with_state(), "「有状态的群」不把所有群都列一遍（那层单独一行）")
+    t = M.time.time()
+    check(p.store.clear_mode(GK4, 2, t)["how"] == "denied" and p.store.put_mode(GK4, "quiet", t + 600, 2, OWNER, "阿木", "群主", "安静", t)["how"] == "kept",
+          "按 AstrBot 管理员算：群主在群里说「可以说话了」撤不掉、「安静 10 分钟」本来就管得更久（kept）")
+    r = p.store.put_mode(GK4, "mute", t + 600, 2, OWNER, "阿木", "群主", "闭嘴", t)
+    check(r["how"] == "set" and p.store.mode(GK4)["mode"] == "mute", "往严了加照样行：群主让它静音 → 静音（更严的那层赢）")
+    r = p.store.clear_mode(GK4, 2, t)
+    check(r["how"] == "partial" and (r.get("now") or {}).get("all") and p.store.mode(GK4)["mode"] == "quiet",
+          "群主撤了自己的静音 → 回到所有群那层的安静（partial）", r)
+    check(p.holds.text(t).startswith("临时 1 条：所有群安静（到 "), "/说了算 第一行下面那句：「临时 1 条：所有群安静（到 …）」", p.holds.text(t))
+    p._save(force=True)
+    p2 = plugin_conf(SaveConf(conf), "n", bot=Bot())
+    m = p2.store.mode(GK4)
+    check(m and m["mode"] == "quiet" and m.get("all"), "重启（新的插件实例读同一个数据目录）：所有群那层还在（存在 state.json 的 holds 一节）", m)
+    await p2.terminate()
+    n0 = len(p.store.log)
+    out = await post(p, {"op": "unhold", "id": "quiet|*"})
+    new = [e["text"] for e in list(p.store.log)[n0:]]
+    check(out["status"] == "ok" and out["data"]["msg"].startswith("撤销了：所有群安静（原来到 ") and p.store.mode(GK4) is None
+          and out["data"]["holds"]["n"] == 0 and new and new[0].startswith("所有群：面板撤销了「安静」"),
+          "撤销：恢复、回执、审计", (out["data"].get("msg"), new))
+    p.holds.add("mute", "*", hours=1, now=M.time.time() - 7200)
+    n0 = len(p.store.log)
+    check(p.store.mode(GK4) is None and any("到点了" in e["text"] for e in list(p.store.log)[n0:]),
+          "到点懒失效：读的时候清掉、记一笔「到点了，恢复」（重启以后照算）")
+
+    print("  —— 单个群 N 小时（跟按钮 set 一样，按 AstrBot 管理员记）、别理他 N 小时（人只传 ref）")
+    out = await post(p, {"op": "hold", "kind": "mute", "scope": r4["ref"], "hours": 2})
+    m = p.store.mode(GK4)
+    rows = out["data"]["holds"]["rows"]
+    check(out["status"] == "ok" and m and m["mode"] == "mute" and m["by"] == "面板" and 7100 < m["until"] - M.time.time() <= 7200
+          and out["data"]["undo"] == {"op": "clear", "ref": r4["ref"]} and [x["id"] for x in rows] == [r4["ref"]],
+          "单个群静音 2 小时：设上、带撤销、列进「现在临时生效的」", (m, rows))
+    out = await post(p, {"op": "unhold", "id": r4["ref"]})
+    check(out["status"] == "ok" and p.store.mode(GK4) is None, "撤销（单个群）= 解除", out["data"].get("msg"))
+    out = await post(p, {"op": "hold", "kind": "quiet", "scope": r4["ref"], "hours": 99})
+    check(out["status"] == "ok" and "按「安静 / 静音最长几小时」截了" in out["data"]["msg"], "超过「最长几小时」：截了、照实说", out["data"].get("msg"))
+    await post(p, {"op": "clear", "ref": r4["ref"]})
+    p._saw(GK1, WANG, "老王")
+    p._saw(GK1, LIU, "大刘")
+    d = (await get(p, "state"))["data"]
+    ppl = d["people"]
+    wang = next((x for x in ppl if p.masker.uid(WANG, remember=False) in x["show"]), None)
+    liu = next((x for x in ppl if p.masker.uid(LIU, remember=False) in x["show"]), None)
+    check(wang and liu and all(re.fullmatch(r"i:[a-z]{12}", x["ref"]) for x in ppl) and not leaks(list(strings(ppl))),
+          "「别理谁」下拉：这次运行在群里说过话的人，只有 ref（「i:…」）和打码的名字、编号", ppl)
+    out = await post(p, {"op": "hold", "kind": "ignore", "who": wang["ref"], "hours": 2})
+    ig = p.store.ignored(GK1, WANG)
+    check(out["status"] == "ok" and ig and ig["by"] == "面板" and out["data"]["msg"].startswith("好了：") and "先不理" in out["data"]["msg"]
+          and out["data"]["undo"]["op"] == "unignore" and any(x["kind"] == "ignore" for x in out["data"]["holds"]["rows"]),
+          "别理他 2 小时：查过身份（群员）才设，按面板记，带撤销、列进「现在临时生效的」", (ig, out["data"].get("msg")))
+    out = await post(p, {"op": "unhold", "id": out["data"]["undo"]["ref"]})
+    check(out["status"] == "ok" and not p.store.ignored(GK1, WANG), "撤销（别理他）")
+    out = await post(p, {"op": "hold", "kind": "ignore", "who": liu["ref"], "hours": 2})
+    check(out["status"] == "error" and "是AstrBot 管理员" in out["message"] and not p.store.ignored(GK1, LIU),
+          "别理他：不对 AstrBot 管理员 / 群主 / 群管理员用", out)
+    out = await post(p, {"op": "hold", "kind": "ignore", "who": "i:nopenopenope", "hours": 2})
+    check(out["status"] == "error" and out["message"] == M.STALE, "认不出的 ref：页面过期了", out)
+    check((await post(p, {"op": "hold", "kind": "zz", "scope": "*", "hours": 1}))["status"] == "error"
+          and (await post(p, {"op": "hold", "kind": "quiet", "scope": "*", "hours": "两小时"}))["message"] == "时长看不懂：写小时数（比如 2）"
+          and (await post(p, {"op": "unhold", "id": "x"}))["status"] == "error", "看不懂的 kind / 时长 / id：error、一句人话")
+
+    print("  —— 面板改配置（set_conf：白名单 + 按 schema 校验 + save_config，不重载插件）")
+    n0 = len(p.store.log)
+    out = await post(p, {"op": "set_conf", "key": "judge_daily_max", "value": 50})
+    dd = out["data"]
+    check(out["status"] == "ok" and conf["judge_daily_max"] == 50 and p.config is conf and conf.saves == 1
+          and dd["msg"].startswith("改好了：「拿不准时问模型：每天最多几次」100 → 50，马上生效（不用重载插件）。")
+          and dd["undo"] == {"op": "set_conf", "key": "judge_daily_max", "value": 100},
+          "改每日上限：改的是插件手上那同一个配置对象、save_config 一次；回执逐字对、带撤销", dd.get("msg"))
+    new = [e["text"] for e in list(p.store.log)[n0:]]
+    check(new and new[0] == "面板里改了配置「拿不准时问模型：每天最多几次」：100 → 50（save_config，不用重载插件）", "审计：改了什么、原来是什么", new)
+    errs = [(await post(p, b))["message"] for b in (
+        {"op": "set_conf", "key": "names", "value": ["x"]}, {"op": "set_conf", "key": "use_llm", "value": True},
+        {"op": "set_conf", "key": "judge_daily_max", "value": 10 ** 6}, {"op": "set_conf", "key": "judge_provider_id", "value": "nope"},
+        {"op": "set_conf", "key": "enabled", "value": "off"})]
+    check(errs == ["这一项不能在面板里改：去插件配置里改（插件卡片上的齿轮）"] * 2 + ["要在 0～9999 之间", "找不到模型「nope」：刷新一下页面再选", "要选开或关"]
+          and conf.saves == 1 and "use_llm" not in [k for k, v in conf.items() if v is True],
+          "白名单外的（名单、花钱的开关）不改；越界、找不到的模型、类型不对的不改、不写盘", errs)
+    out = await post(p, {"op": "set_conf", "key": "enabled", "value": False})
+    check(out["status"] == "ok" and conf["enabled"] is False and (await post(p, {"op": "hold", "kind": "quiet", "scope": "*", "hours": 1}))["status"] == "error",
+          "改开关：体检指着的「开启」能在面板关；关着时「这一阵」不让设（设了也不生效）")
+    doc = (await get(p, "doctor"))["data"]
+    en = next((x for x in doc["items"] if x["id"] == "core.enabled"), {})
+    check(en.get("go", {}).get("kind") == "conf" and en["go"]["key"] == "enabled" and en["go"]["value"] is False and en["go"]["type"] == "bool"
+          and en["go"]["hash"] == "/extension?open_config=astrbot_plugin_fatfish_groupadmin",
+          "体检的「去改」：「开启」关着那一条带 kind=conf 的控件（面板就地打开），也给配置页的直达地址", en.get("go"))
+    await post(p, {"op": "set_conf", "key": "enabled", "value": True})
+    conf["judge_daily_max"] = 100  # 配置弹窗先开着、后点了保存：整份旧值盖回去
+    d = (await get(p, "state"))["data"]
+    check([x["key"] for x in d["conf_overridden"]] == ["judge_daily_max"] and d["conf_overridden"][0]["want"] == 50,
+          "被配置弹窗盖回去：state.conf_overridden 列出来（面板顶上挂一条「再改一次」「知道了」）", d["conf_overridden"])
+    out = await post(p, {"op": "conf_ack", "key": "judge_daily_max"})
+    check(out["status"] == "ok" and out["data"]["conf_overridden"] == [], "「知道了」以后不再提示")
+    links = [x for x in doc["items"] if (x.get("go") or {}).get("kind") == "link"]
+    check(all(x.get("ref") for x in links) and all(x["go"]["hash"].startswith("/") or not x["go"]["hash"] for x in links)
+          and not [x["id"] for x in doc["items"] if x.get("ref") and not x.get("go")],
+          f"体检每一条有 ref 的都带「去改」（{len(links)} 条是复制直达地址 + 点法）", [x["id"] for x in doc["items"] if x.get("ref") and not x.get("go")])
+    await p.terminate()
+    q = plugin_conf(SaveConf({"use_llm": True, "judge_provider_id": "gone"}), "n2", bot=Bot())
+    doc = (await get(q, "doctor"))["data"]
+    mj = next((x for x in doc["items"] if x["id"] == "model.judge"), {})
+    check(mj.get("status") == "error" and mj["go"]["kind"] == "conf" and mj["go"]["special"] == "select_provider" and "models" in doc
+          and any(m["id"] == "gone" and m["missing"] for m in doc["models"]),
+          "选的模型找不到 → 体检那条带选模型的下拉（models 里标着「现在找不到」）", (mj.get("go"), doc.get("models")))
+    await q.terminate()
+    clear_log()
+
+
 # ════════════════════════════ J 页面 ════════════════════════════
 def section_j():
-    print("\n[J 页面：单文件、不引外网、不用浏览器存储]")
+    print("\n[J 页面：共用的面板外壳 fishkit_panel.js + 本插件的几块（统一做法十.2）；不引外网、不用浏览器存储]")
     html = (ROOT / "views" / "panel" / "index.html").read_text(encoding="utf-8")
-    ext = re.findall(r"<(?:script|link|img|iframe|source|video|audio|embed|object)\b[^>]*\b(?:src|href|data)\s*=\s*[\"']?(?:https?:)?//", html, re.I)
+    shell_p = ROOT / "views" / "panel" / "fishkit_panel.js"
+    shell = shell_p.read_text(encoding="utf-8") if shell_p.is_file() else ""
+    both = html + shell
+    ext = re.findall(r"<(?:script|link|img|iframe|source|video|audio|embed|object)\b[^>]*\b(?:src|href|data)\s*=\s*[\"']?(?:https?:)?//", both, re.I)
     check(not ext, "没有外网的脚本 / 样式 / 图片 / iframe（离线用不了，还会把管理员的 IP 发出去）", ext[:3])
-    check(not re.search(r"url\(\s*[\"']?(?:https?:)?//|@import|<link\b|<script\b[^>]*\bsrc\s*=", html, re.I),
-          "没有外链的字体 / 样式（url(//…)、@import、<link>、<script src>）")
-    check(not re.search(r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon", html), "不自己发网络请求（只走 AstrBot 的桥）")
-    check(not re.search(r"localStorage|sessionStorage|indexedDB|document\.cookie", html),
+    srcs = re.findall(r"<script\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"']", html, re.I)
+    check(srcs == ["fishkit_panel.js"] and shell, "index.html 只引同目录的 fishkit_panel.js（相对路径：两个版本都按带 token 的路径发页面）", srcs)
+    master = ROOT.parent / "_fishkit" / "panel_shell.js"
+    if master.is_file():
+        check(master.read_bytes() == shell_p.read_bytes(), "fishkit_panel.js 跟 _fishkit/panel_shell.js 逐字节一样（插件里不改它）")
+    else:
+        print("  [没测] 旁边没有 _fishkit 主副本（单独的插件仓库里正常）")
+    check(not re.search(r"url\(\s*[\"']?(?:https?:)?//|@import|<link\b", both, re.I), "没有外链的字体 / 样式（url(//…)、@import、<link>）")
+    check(not re.search(r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon", both), "不自己发网络请求（只走 AstrBot 的桥）")
+    check(not re.search(r"localStorage|sessionStorage|indexedDB|document\.cookie", both),
           "不用 localStorage / sessionStorage / IndexedDB / cookie（插件页在 sandbox iframe 里，一碰就抛 SecurityError）")
-    check("AstrBotPluginView" in html and all(f'"{e}"' in html for e in ("state", "doctor", "spend", "action"))
-          and "apiGet(" in html and "apiPost(" in html, "只用两个版本都有的桥 AstrBotPluginView（apiGet / apiPost），四个接口都用到")
-    check(all(t in html for t in ("体检", "总览", "花费", "哪里不对")) and "号码和群名默认打码；面板只给 AstrBot 管理员看" in html
-          and "正在显示完整号码和群名，截图前记得关" in html and "显示完整号码" in html and "秒前更新" in html,
-          "四个标签页、页脚那句、黄条那句、顶栏「显示完整号码」开关和「x 秒前更新」")
-    check('html[data-theme="dark"]' in html and "overflow-x:auto" in html.replace(" ", ""), "颜色跟 html[data-theme=\"dark\"] 走；表格外面套横向滚动")
-    check(re.search(r"15\s*\*\s*1000|15000", html) and "visibilityState" in html and re.search(r"5\s*\*\s*60\s*\*\s*1000", html)
-          and re.search(r"i\s*<\s*50", html), "15 秒轮询、标签页不在前台时暂停、5 分钟自动关、等桥最多 5 秒（50 × 100 毫秒）")
-    check("data-ref" in html and "g.ref" in html and "h.ref" in html and "g.show" in html
-          and not re.search(r"\bg\.(gk|gid)\b|\bh\.uid\b|data-gk|data-uid", html), "按钮只带 ref（data-ref），显示用 show")
-    check(re.search(r"\{\s*open:\s*1\s*\}", html) and re.search(r"\{\s*full:\s*1,\s*fresh:\s*1\s*\}", html)
-          and re.search(r"full\s*\?\s*\{\s*full:\s*1\s*\}", html) and "refresh_groups" in html,
-          "打开时带 open=1（取群列表）、开关打开那一下带 full=1 + fresh=1、开着时轮询和按钮都带 full=1；有「刷新群列表」")
-    ops = set(re.findall(r'op:\s*"([a-z_]+)"', html)) | set(re.findall(r'data-op="([a-z_]+)"', html))
+    check("AstrBotPluginView" in shell and all(f'apiGet("{e}"' in shell for e in ("state", "doctor", "spend")) and 'apiPost("action"' in shell,
+          "外壳只用两个版本都有的桥 AstrBotPluginView（apiGet / apiPost），state / doctor / spend / action 四个接口都用到")
+    check("FishPanel.mount(" in html and 'name: "群管说了算"' in html and 'repo: "github.com/Vegra85/astrbot_plugin_fatfish_groupadmin"' in html
+          and "openParams: { open: 1 }" in html and re.search(r"poll:\s*15\b", html) and "isState" in html,
+          "index.html 调 FishPanel.mount：中文名、仓库地址、打开时带 open=1（取群列表）、15 秒轮询、action 回的是新 state")
+    check(not re.search(r"data-tab=|哪里不对|>体检<|>花费<", html) and 'main: { title: "有状态的群"' in html
+          and 'key: "groups"' in html and 'key: "blocked"' in html and "debug:" in html,
+          "没有「体检 / 花费 / 哪里不对」页签；「最有用的那一块」= 有状态的群；各个群、今天拦下的是折叠块；排查用放最近发生的")
+    check("g.state" in html and "现在没有哪个群在安静、静音或被 QQ 禁言" in html, "「有状态的群」只列 state 的群；空的时候一句话，不画一屏的「正常」")
+    check("号码和群名默认打码；面板只给 AstrBot 管理员看" in shell and "正在显示完整号码和群名，截图前记得关" in shell and "显示完整号码" in shell
+          and "秒前更新" in shell and "配置：左侧「插件」→「鱼力max · " in shell and "卡片底部的齿轮（插件配置）" in shell
+          and "常见问题：README「常见问题」" in shell,
+          "外壳：页脚那几句、黄条那句、顶栏「显示完整号码」开关和「x 秒前更新」")
+    check('html[data-theme=\\"dark\\"]' in shell and "overflow-x:auto" in shell.replace(" ", ""),  # 外壳的 CSS 写在 JS 字符串里（引号转义了）
+          "颜色跟 html[data-theme=\"dark\"] 走；表格外面套横向滚动")
+    check("visibilityState" in shell and re.search(r"FULL_SEC\s*=\s*5\s*\*\s*60", shell) and re.search(r"i\s*<\s*50", shell)
+          and re.search(r"Math\.min\(20,\s*Math\.max\(10,", shell),
+          "外壳：轮询夹到 10～20 秒、标签页不在前台时暂停、5 分钟自动关、等桥最多 5 秒（50 × 100 毫秒）")
+    check(re.search(r"\{\s*full:\s*1\s*\}", shell) and re.search(r"\{\s*fresh:\s*1\s*\}", shell) and "refresh_groups" in html,
+          "开关打开那一下带 full=1 + fresh=1、开着时轮询和按钮都带 full=1；有「刷新群列表」")
+    check(re.search(r"ref:\s*g\.ref", html) and re.search(r"ref:\s*h\.ref", html) and re.search(r"ref:\s*x\.ref", html) and "g.show" in html
+          and not re.search(r"\bg\.(gk|gid)\b|\bh\.uid\b|data-gk|data-uid", html), "按钮只带 ref，显示用 show")
+    ops = set(re.findall(r'op:\s*"([a-z_]+)"', html))
     check({"set", "clear", "resident", "unhush", "unignore", "unban", "refresh_groups"} <= ops and ops <= set(M.WEB_OPS),
           "页面用到的 op 都在后端的白名单里（安静 / 静音、解除、常驻、撤、清禁言记录、刷新群列表）", sorted(ops))
-    check(not re.search(r"\d{6,}", html), "页面里没有 6 位以上的连续数字")
-    check(html.count("<script") == 1 and "</html>" in html.strip()[-10:], "单文件：CSS / JS 都内联（一段 <script>）")
+    check("ask: residentAsk(" in html, "「常驻安静 / 常驻静音」先在页面里问一句（插件页没有弹窗权限，用外壳的 ask）")
+    check(not re.search(r"\d{6,}", both), "页面里没有 6 位以上的连续数字")
+    check(html.count("<script") == 2 and "</html>" in html.strip()[-10:], "两段 <script>：一段引外壳、一段内联的本插件部分")
 
 
 # ════════════════════════════ K 整个文件的隐私 ════════════════════════════
@@ -847,6 +1040,7 @@ async def main():
     await section_i()
     await section_l()
     await section_m()
+    await section_n()
     section_j()
     section_k()
 

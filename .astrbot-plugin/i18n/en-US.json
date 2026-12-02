@@ -7,35 +7,35 @@
   "views": {
     "panel": {
       "title": "Admins Decide panel",
-      "description": "Health check, group states, spending, troubleshooting"
+      "description": "Status, groups that are quiet or muted, health check details"
     }
   },
   "pages": {
     "panel": {
       "title": "Admins Decide panel",
-      "description": "Health check, group states, spending, troubleshooting"
+      "description": "Status, groups that are quiet or muted, health check details"
     }
   },
   "config": {
     "enabled": {
       "description": "Enable FatFish · Admins Decide",
-      "hint": "First time: fill in its name, then send /说了算 体检 (health check); no errors or warnings means you are set. Off = it manages nothing (even while muted by QQ it keeps calling the model)."
+      "hint": "Off = it manages nothing (even while muted by QQ it keeps calling the model). You can also disable the whole plugin in AstrBot's plugin list."
     },
     "owner_counts": {
       "description": "The group owner has the say",
-      "hint": "What the QQ group owner says to it (by @-mention or by name) counts: be quiet, shut up, you can talk again."
+      "hint": "First time: nothing to fill in. Have the group owner @ it and say \"be quiet\" (answers @ only) or \"shut up\" (admins only), then send /说了算 体检 (health check). This option: the QQ group owner has the say."
     },
     "admin_counts": {
       "description": "Group admins have the say",
-      "hint": "QQ group admins count too. Only the role QQ reports matters; claiming to be an admin does not. Bots recognized by FatFish AI Guard never count."
+      "hint": "What QQ group admins say counts. Only the role QQ reports matters; renaming yourself or claiming to be an admin does not."
     },
     "astrbot_admin_counts": {
       "description": "AstrBot admins have the say",
-      "hint": "People in AstrBot's admin ID list count in every group, whatever their role there."
+      "hint": "QQ numbers in AstrBot's admin ID list count in every group. The list has no QQ number by default; add yours to use this."
     },
     "quiet_default_min": {
       "description": "Minutes of quiet / mute when no duration is given",
-      "hint": "Without a duration it lasts this many minutes and then lifts by itself; a stated duration (an hour, until evening, until 8) wins."
+      "hint": "When an admin just says \"be quiet\" (answers @ only) or \"shut up\" (admins only) without a duration, it lasts this many minutes and then lifts by itself; a stated duration wins."
     },
     "names": {
       "description": "Its names / nicknames",

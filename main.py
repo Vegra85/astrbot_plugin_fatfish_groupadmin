@@ -137,7 +137,7 @@ from .core.state import MODE_NAME, RANK, STRICT, UNKNOWN_BAN_SEC, GroupStore
 from .core.when import clamp_span, hhmm, mmdd, parse_span, resolve_tz, span_text
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_groupadmin"
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 TAG = "[群管说了算]"
 AIGUARD = "astrbot_plugin_fatfish_aiguard"
 WAIT_PRIORITY = 2_000_000
@@ -220,6 +220,8 @@ ANGEL_LATER = (1.5, 4.0)  # 群管恢复的那句里有它的掌嘴词：过一�
 ANGEL_WINDOW = 5.0  # 「过一拍」只清那句之后这么多秒内新出现的静默
 # 体检（groupadmin-10，统一做法三；规则在 core/checkup.py，让路表在 core/yields.py）
 DISPLAY = "鱼力max · 群管说了算"
+# 体检、README「常见问题」里的「去哪改」用 fishkit 1.3.0 的位置表（core/checkup.py 不 import fishkit：这里挂上）
+CK.WHERE = lambda ref, schema=None, astrbot="": fk.where_text(ref, schema=schema, plugin=PLUGIN_NAME, name=DISPLAY, astrbot=astrbot)
 ALIVE = "astrbot_plugin_fatfish_alive"
 CATCHUP = "astrbot_plugin_fatfish_catchup"
 CHECK_SUBS = ("体检", "自检")  # /说了算 体检（「自检」当别名）
@@ -243,7 +245,22 @@ PANEL_GROUPS_MAX = 300  # state 里最多列多少个群（有状态的、今天
 FULL_SEC = 300  # 「显示完整号码」一次开 5 分钟（页面到点自己关；后端每开一次记一行日志，不带号码）
 PANEL_BY = "面板"  # 面板里设的安静 / 静音 / 常驻档：谁设的写「面板」（按 AstrBot 管理员的身份 rank 3 记）
 PANEL_ROLE = "AstrBot 管理员"
-WEB_OPS = ("clear", "unban", "unhush", "unignore", "unresident", "set", "resident", "reveal", "refresh_groups")
+OFF_WHERE = "插件卡片上的齿轮 →「开启 鱼力max · 群管说了算」（先打开「显示高级项」）"  # fishkit.plugin_where 的写法
+OFF_TEXT = "「开启 鱼力max · 群管说了算」关着：什么都不管"
+OFF_PANEL = f"「开启 鱼力max · 群管说了算」关着：设了也不生效（先打开它：{OFF_WHERE}）"
+WEB_OPS = ("clear", "unban", "unhush", "unignore", "unresident", "set", "resident", "reveal", "refresh_groups",
+           "set_conf", "conf_ack", "hold", "unhold")
+# 面板能就地改的配置（Mario 12-01：选模型、体检指着的单个开关、每日上限）：fishkit ConfEdit 按 schema 校验，
+# 改完 save_config()（两版都不重载插件）；号码名单、AstrBot 自己的设置、花钱的开关（「规则拿不准时问一次模型」）照旧去配置页
+CONF_PANEL = {
+    "judge_provider_id": {}, "judge_daily_max": {"min": 0, "max": 9999},
+    "enabled": {}, "owner_counts": {}, "admin_counts": {}, "astrbot_admin_counts": {},
+    "stop_inflight_on_mute": {}, "mute_blocks_tasks": {}, "react_on_change": {}, "react_when_muted_at": {}, "notice": {},
+}
+HOLD_KINDS = {"quiet": "安静", "mute": "静音"}  # 「这一阵」：所有群（*）的安静 / 静音存在 fishkit Holds 里
+ALL_NAME = "面板（所有群）"  # 「所有群」那一层：谁设的写这个（按 AstrBot 管理员 rank 3 算）
+PEOPLE_PANEL = 30  # 面板「这一阵」「别理谁」下拉最多列几个人（这次运行在群里说过话的）
+HOLD_HOURS = (1, 2, 4, 8, 24)  # 「这一阵」的时长档（再加上「没说多久时」的默认时长、到明早 8 点；超过「最长几小时」的不列）
 RESIDENT_MODES = ("quiet", "mute", "off")
 
 
@@ -336,7 +353,7 @@ class _View:
         s = one_line(name, 24)
         if not s:
             return "某人"
-        if s == PANEL_BY:
+        if s in (PANEL_BY, ALL_NAME):  # 「面板」「面板（所有群）」不是人名：照写
             return s
         return s if self.raw else fk.mask_name(s)
 
@@ -616,7 +633,12 @@ class FatfishGroupAdmin(Star):
         self._clock = fk.Clock(self.context)  # 跟 AstrBot 配置的时区分天（账本的「今天」、备份文件名）
         # 存档：fk.JsonStore（老档先留一份再升级到 schema 2）；GroupStore 还是内存里的模型，改了就并进 self._js.data
         self._js = self._open_store()
-        self.store = GroupStore(self._js.data)
+        # 「这一阵」（v0.3.0）：面板设的「所有群安静 / 静音 N 小时」存在 state.json 的 holds 一节（fishkit Holds：到点懒失效，重启照算），
+        # GroupStore 按「所有群」那一层认它（跟单个群的取更严的）；见过的群存在 seen_groups 一节（选群下拉，重启不空）
+        self.holds = fk.Holds(self._js, kinds=HOLD_KINDS, clock=self._clock, on_change=self._hold_log, min_h=1 / 60, max_h=720)
+        self.seen = fk.SeenGroups(self._js, self.masker, kind="k", show=self._mv.g, lazy=True)  # 跟着下一次写盘写（不为它单独标脏）
+        self._conf = None  # fk.ConfEdit（面板改配置）：要 _schema()，用的时候再建
+        self.store = GroupStore(self._js.data, all_layer=self._all_layer)
         self._js.data.update(self.store.dump())  # 群、别接他的人那两个 dict 跟存档共用一份
         # 花费账本（用途 judge）：按天记次数和 token，存在同一个 state.json 的 ledger 一节里
         self.ledger = fk.CostLedger(self._js, section="ledger", clock=self._clock)
@@ -679,7 +701,7 @@ class FatfishGroupAdmin(Star):
         except Exception as e:
             self._warn(f"挂 NapCat 元事件出错：{e!r}")
         logger.info(
-            f"{TAG} v{VERSION} 已启用{'' if self._on() else '（总开关关着：什么都不做）'}："
+            f"{TAG} v{VERSION} 已启用{'' if self._on() else '（「开启 鱼力max · 群管说了算」关着：什么都不做）'}："
             f"默认安静 {int(self._c('quiet_default_min', 30, 1, 1440))} 分钟 · "
             f"群友「别接我的话」{self._c('hush_hours', 24, 0.1, 168):g} 小时 · 认谁：{self._allowed_text()}"
         )
@@ -789,6 +811,46 @@ class FatfishGroupAdmin(Star):
         self.store.note(masked, self._log_key(gk), now)
         self._log(line if self._raw_now() else masked, up=2)
 
+    def _all_layer(self, now):
+        """「所有群」那一层（面板「这一阵」设的，fk.Holds 里的 quiet|* / mute|*）→ GroupStore 认的层（静音比安静严，先看静音）；
+        按面板的身份记（AstrBot 管理员 rank 3）：群主、群管理员在群里改不松、撤不掉"""
+        for kind in ("mute", "quiet"):
+            h = self.holds.active(kind, now=now)
+            if h:
+                return {"mode": kind, "until": float(h["until"]), "rank": RANK[PANEL_ROLE], "by": PANEL_BY, "name": ALL_NAME,
+                        "role": PANEL_ROLE, "said": "", "t": float(h.get("at") or now)}
+        return None
+
+    def _hold_log(self, event, h):
+        """「这一阵」设 / 撤 / 到点恢复：记一笔「最近发生的」+ 一行日志（只有「所有群」和显示编号，没有原号）"""
+        what = MODE_NAME.get(str(h.get("kind") or ""), h.get("what") or "")
+        till = h.get("until_text") or ""
+        if event == "add":
+            text = f"所有群：面板设了「{what}」，到 {till} 自己恢复（面板「这一阵」里能撤销）"
+        elif event == "undo":
+            text = f"所有群：面板撤销了「{what}」（原来到 {till}）"
+        else:
+            text = f"所有群：面板设的「{what}」到点了，恢复（原来到 {till}）"
+        try:
+            self._emit(lambda w: text, "", time.time())
+            self._save()
+        except Exception as e:  # noqa: BLE001  记日志出错不影响设 / 撤
+            self._warn(f"「这一阵」记日志出错：{e!r}")
+
+    def _confedit(self):
+        """面板改本插件配置（fk.ConfEdit：只认 CONF_PANEL 里的键，按 schema 校验，save_config 不重载插件，记下面板改过的）"""
+        if self._conf is None:
+            self._conf = fk.ConfEdit(self.config, self._schema(), CONF_PANEL, store=self._js, context=self.context,
+                                     on_change=self._conf_log)
+        return self._conf
+
+    def _conf_log(self, r):
+        """面板改了配置：记一笔「最近发生的」+ 日志（审计），体检缓存作废（下次读就是新的）"""
+        self._doc = None
+        lab, a, b = r.get("label"), r.get("old_text"), r.get("new_text")
+        self._emit(lambda w: f"面板里改了配置「{lab}」：{a} → {b}（save_config，不用重载插件）", "", time.time())
+        self._save()
+
     def _log_key(self, gk):
         """「最近发生的」每条记的是哪个群：存编号（masker.key，12 个字母），不存原群号"""
         return self.masker.key("g", str(gk or "").split(":", 1)[-1])
@@ -824,7 +886,7 @@ class FatfishGroupAdmin(Star):
 
     def _allowed_text(self):
         names = {"owner": "群主", "admin": "群管理员", "astrbot": "AstrBot 管理员"}
-        return "、".join(names[x] for x in self._allowed()) or "没人（配置里都关了）"
+        return "、".join(names[x] for x in self._allowed()) or "没人（配置里「群主说了算」「群管理员说了算」「AstrBot 管理员说了算」都关了）"
 
     def _custom(self):
         """群里自己的叫法（extra_quiet_words / extra_mute_words / extra_restore_words，整句说才算）→ CustomWords；
@@ -1077,6 +1139,7 @@ class FatfishGroupAdmin(Star):
                 now = time.time()
                 for kind, gk, d in self.store.expire(now):
                     self._emit(self._expire_line(kind, gk, d), gk, now)
+                self.holds.sweep(now)  # 「这一阵」到点的：清掉、记一笔（读的时候本来就按到点时间算）
                 self._sync_counts()  # 今天拦下的条数：最多每 COUNTS_GAP 秒并进存档一次（有别的要写时 _sync 顺带并）
                 self._save(soon=False)  # 到点的本来读的时候就当没有了：跟着下一次写盘一起写就行
             except asyncio.CancelledError:
@@ -1426,6 +1489,7 @@ class FatfishGroupAdmin(Star):
 
     @filter.on_platform_loaded()
     async def on_platform_loaded(self):
+        """QQ 平台加载好以后：开始收禁言通知，再做一次体检（只把要处理的写进日志）。"""
         try:
             self._subscribe()
         except Exception as e:
@@ -1443,12 +1507,13 @@ class FatfishGroupAdmin(Star):
 
         @filter.on_plugin_loaded()
         async def on_plugin_loaded(self, metadata=None):
-            """有插件装上 / 重载了：让路表作废，下次体检重算（只改内存里的缓存）"""
+            """别的插件装上或重载时：下次体检重新认一遍同类插件。"""
+            # 让路表作废，下次体检重算（只改内存里的缓存）
             self._yields, self._doc = None, None
 
         @filter.on_plugin_unloaded()
         async def on_plugin_unloaded(self, metadata=None):
-            """有插件卸掉了：同上"""
+            """别的插件卸掉时：下次体检重新认一遍同类插件。"""
             self._yields, self._doc = None, None
 
     async def _call(self, bot, action, timeout=8, **params):
@@ -1641,6 +1706,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 每条群消息：认话、QQ 禁言通知，然后过入口闸门 ─────────
     @filter.event_message_type(filter.EventMessageType.ALL, priority=MSG_PRIORITY)
     async def on_message(self, event: AstrMessageEvent):
+        """认群主、群管理员说的「安静点」「闭嘴」「可以说话了」和群友的「别接我的话」；安静、静音的群里不该回的先拦下。"""
         try:
             await self._on_message(event)
         except Exception as e:
@@ -1652,8 +1718,9 @@ class FatfishGroupAdmin(Star):
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=TAIL_PRIORITY)
     async def on_message_last(self, event: AstrMessageEvent):
-        """最后一个跑：入口闸门挡过的这一轮，替天使之心收口 —— 它在 -10 登记「处理中」，比我们的入口晚；
-        这一轮不会再走到「要叫模型之前」，不在这里收口，它要等 300 秒超时，这期间这个群谁 @ 都不回"""
+        """拦下的那一轮：装了天使之心时替它收尾，免得它卡住几分钟不回。"""
+        # 最后一个跑：入口闸门挡过的这一轮，替天使之心收口 —— 它在 -10 登记「处理中」，比我们的入口晚；
+        # 这一轮不会再走到「要叫模型之前」，不在这里收口，它要等 300 秒超时，这期间这个群谁 @ 都不回
         try:
             why = fk.get_extra(event, EXTRA_BLOCKED, "")
             if why:
@@ -1806,6 +1873,7 @@ class FatfishGroupAdmin(Star):
             return
         gk, now = self._gk(event), time.time()
         self._saw(gk, uid, self._name_of(event))
+        self.seen.saw(gk, str(((self._known.get("groups") or {}).get(gk) or {}).get("name") or ""), now)
         b = self.store.ban(gk, now)
         if b and b["whole"] and self._role(event) == "member":
             # 全员禁言时普通群友说不了话：普通群友说话了 = 全员禁言已经解了（解禁通知漏了也能自己好）。
@@ -2588,6 +2656,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 要叫模型之前：按状态拦 ─────────
     @filter.on_waiting_llm_request(priority=WAIT_PRIORITY)
     async def gate(self, event: AstrMessageEvent):
+        """叫模型之前按群的状态再拦一次：安静、静音、别接我的话、被 QQ 禁言。"""
         if not await self._hook_ok(event):
             return
         try:
@@ -2802,6 +2871,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 回话请求：这一轮给模型的状态（只写事实）─────────
     @filter.on_llm_request(priority=35)
     async def on_llm_req(self, event: AstrMessageEvent, req: ProviderRequest):
+        """把群里现在的状态（谁让它安静、到几点）告诉模型这一轮，免得它嘴上答应、转头忘。"""
         if not await self._hook_ok(event):
             return
         try:
@@ -2826,12 +2896,14 @@ class FatfishGroupAdmin(Star):
         self._stream_day[key] = day
         _trim(self._stream_day, CACHE_MAX, lambda d: d)
         self._log(lambda w: f"{w.g(gk)} 这一轮是流式输出：发送前那一步拦不到正在生成的那条（群管中途让它安静 / 静音，这条照发；"
-                            "要拦就打开「静音时打断正在生成的回复」，或者关掉流式）")
+                            "要拦就打开「静音时打断正在生成的回复（默认关）」（插件卡片上的齿轮，先打开「显示高级项」），"
+                            "或者关掉「流式输出」（配置文件 → AI → 通用设置 → 消息处理）")
         return True
 
     # ───────── 调工具之前：模型用 send_message_to_user 直接发 ─────────
     @filter.on_using_llm_tool()
     async def on_tool(self, event: AstrMessageEvent, tool=None, tool_args=None):
+        """模型用工具往群里发消息时，也按那个群的状态拦。"""
         if not await self._hook_ok(event):
             return
         try:
@@ -2916,6 +2988,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 发送前：被禁言的群什么都不发；模型生成的按发出这一刻的状态再判 ─────────
     @filter.on_decorating_result(priority=sys.maxsize - 3)
     async def on_decorate(self, event: AstrMessageEvent):
+        """发出去之前最后按群的状态查一次（被 QQ 禁言就什么都不发）。"""
         if not await self._hook_ok(event):
             return
         try:
@@ -2956,6 +3029,7 @@ class FatfishGroupAdmin(Star):
     # ───────── 发完：记下它刚回了谁 ─────────
     @filter.after_message_sent(priority=10)
     async def after_sent(self, event: AstrMessageEvent):
+        """记下它刚回了谁：那人说「别接我的话」不 @ 它也认得出是冲它说的。"""
         if not await self._hook_ok(event):
             return
         try:
@@ -2999,6 +3073,13 @@ class FatfishGroupAdmin(Star):
                 out["resident"] = True
             if self.store.ban(gk, now):
                 out["banned"] = True
+        al = self.store.all_mode(now)  # 「所有群」那一层（面板「这一阵」设的）：这个群自己没记录也算
+        if al is not None and (out["mode"] is None or STRICT[al["mode"]] >= STRICT[out["mode"]]):
+            if out["mode"] is None or STRICT[al["mode"]] > STRICT[out["mode"]]:
+                out["until"] = float(al["until"])
+            else:
+                out["until"] = max(out["until"], float(al["until"]))
+            out["mode"] = al["mode"]
         if out.get("resident"):
             out["until"] = 0.0
         return out
@@ -3059,13 +3140,13 @@ class FatfishGroupAdmin(Star):
     # ───────── 指令 ─────────
     @filter.command(CMD, alias={CMD_ALIAS})
     async def cmd(self, event: AstrMessageEvent, op: str = ""):
-        """/说了算：本群状态；/说了算 我：你说安静算不算；群主 / 管理员：/说了算 安静|静音 [时长]、/说了算 解除。
-        参数自己从 message_str 切（op 只拿得到第一段；带默认值的参数 GreedyStr 判不出），op 留着当兜底"""
+        """看本群现在的状态；群主、群管理员用它让机器人安静、静音或恢复，发「/说了算 帮助」看全部用法。"""
+        # 参数自己从 message_str 切（op 只拿得到第一段；带默认值的参数 GreedyStr 判不出），op 留着当切不出来时的退路
         try:
             text = await self._cmd_run(event, str(op or "").strip())
         except Exception as e:
             self._warn(f"指令出错：{e!r}")
-            text = "出错了，看日志。"
+            text = "出错了：看日志（WebUI 左侧「数据与日志」→「日志」）。"
         if text is None:  # /说了算 体检 30 秒内回过了：这次不回，也别让 AstrBot 把这一句交给模型（只挡默认的那条链路）
             try:
                 event.should_call_llm(True)
@@ -3121,15 +3202,15 @@ class FatfishGroupAdmin(Star):
         who = [x for x, k in (("群主", "owner"), ("AstrBot 管理员", "astrbot")) if k in self._allowed()]
         if self._resident_admin_ok() and "admin" in self._allowed():
             who.insert(1, "群管理员")
-        tail = "" if self._resident_admin_ok() else "（群管理员要配置里开了「群管理员也能设常驻档」）"
-        return False, f"只有{'、'.join(who) or '没人（配置里都关了）'}能设、撤常驻档{tail}。"
+        tail = "" if self._resident_admin_ok() else "（群管理员要配置里开了「群管理员也能设常驻档（默认关）」，先打开「显示高级项」才看得到）"
+        return False, f"只有{'、'.join(who) or '没人（配置里那三个「…说了算」都关了）'}能设、撤常驻档{tail}。"
 
     def _cmd_resident(self, event, rest):
         """/说了算 常驻 安静|静音 → 这个群以后只回 @（不带到点时间）；/说了算 常驻 取消 → 撤；/说了算 常驻 → 看现在有没有。
         只认明确的指令（自然语言「以后都别说了」照旧按 max_hours 截）；分高低照用：身份比他高的人设的，他改不了也撤不掉。
         不替 AstrBot 叫醒模型、不发系统提示，回一行（名字打码；群里给人看的「AstrBot 管理员」写成「管理员」）"""
         if not self._on():
-            return "总开关关着：什么都不管。"
+            return OFF_TEXT + "。"
         gid = str(event.get_group_id() or "")
         if not gid or event.is_private_chat():
             return f"在那个群里发 /{CMD} 常驻 安静|静音（私聊里不能指定群）。"
@@ -3257,12 +3338,12 @@ class FatfishGroupAdmin(Star):
         限群主 / 管理员（QQ 身份）和 AstrBot 管理员。回一行（名字打码）"""
         sub = IGNORE_SUB if kind == "hush_other" else UNIGNORE_SUB
         if not self._on():
-            return "总开关关着：什么都不管。"
+            return OFF_TEXT + "。"
         gid = str(event.get_group_id() or "")
         if not gid or event.is_private_chat():
             return f"在那个群里发 /{CMD} {sub} <人>（私聊里不能指定群）。"
         if kind == "hush_other" and not self._hush_other_on():
-            return "「群管让它别理某人」在配置里关着。"
+            return "「群管能让它别理某个群友（默认开）」在配置里关着（插件卡片上的齿轮，先打开「显示高级项」）。"
         admin, role, rank = self._rank(event)
         if not admin:
             return f"只有{self._allowed_text()}能让它别理 / 又理某人（你说的不算）。"
@@ -3316,7 +3397,7 @@ class FatfishGroupAdmin(Star):
         AstrBot 管理员），时长照 parse_span 认，没写用默认。不替 AstrBot 叫醒模型、不发系统提示，回一行结果（名字打码）"""
         what = MODE_NAME[kind]
         if not self._on():
-            return "总开关关着：什么都不管。"
+            return OFF_TEXT + "。"
         gid = str(event.get_group_id() or "")
         if not gid or event.is_private_chat():
             return f"在要{what}的那个群里发 /说了算 {what} [时长]（私聊里不能指定群）。"
@@ -3428,7 +3509,7 @@ class FatfishGroupAdmin(Star):
         gid = str(event.get_group_id() or "")
         if sub in LIFT_SUBS:
             if not gid or event.is_private_chat():
-                return "在要解除的那个群里发；或者在 AstrBot 面板 → 插件 → 群管说了算 里点「解除」。"
+                return "在要解除的那个群里发；或者在 WebUI 左侧「扩展功能」→「群管说了算面板」里点「解除」。"
             admin, role, rank = self._rank(event)
             if not admin:
                 return f"只有{self._allowed_text()}能解除。"
@@ -3474,13 +3555,16 @@ class FatfishGroupAdmin(Star):
             return self._cmd_me(event, not gid or event.is_private_chat())
         if sub and sub not in LOOK_SUBS:
             return self._cmd_help()  # 不认识的子命令（含「帮助」）；安静 / 静音要走 _cmd_run（这里改不了状态）
-        head = f"鱼力max · 群管说了算 v{VERSION}" + ("" if self._on() else "（总开关关着：什么都不管）")
+        head = f"鱼力max · 群管说了算 v{VERSION}" + ("" if self._on() else f"（{OFF_TEXT}）")
         pol = fk.reply_policy(event, self.context)
         if gid and pol.get("where") == "group":
             gk = self._gk(event)
             res = self.store.resident(gk)
             mark = f"（常驻「{MODE_NAME[res['mode']]}」中）" if res else ""  # 常驻档忘了关就会一直安静：头一行就写出来
             lines = [head + " · 本群" + mark + self._doc_head(gk)]  # 头一行带体检汇总（只算全局项和本群的）
+            ht = self.holds.text(now)
+            if ht:
+                lines.append(ht + "（面板「这一阵」设的，到点自己恢复）")
             boss = bool(self._rank(event)[0])  # 群主 / 群管理员 / AstrBot 管理员才看得到「群管让它别理的」（C3）
             lines += status_lines(self.store, gk, now, tz, show=pw, ignore=self._hush_other_on() and boss)
             blocked = self._counts.line(self._log_key(gk), self._clock.day(now), skip=() if boss else (IGNORE,))
@@ -3494,8 +3578,9 @@ class FatfishGroupAdmin(Star):
             lines.append(f"/{CMD} 我：看你说安静算不算；/{CMD} 帮助：全部用法")
             return "\n".join(lines)
         # 私聊：跨群的列表（有哪些群、谁说过别接他）只给 AstrBot 管理员；别人只看跟自己有关的。群号、名字照样打码
+        ht = self.holds.text(now) if pol.get("all_groups") else ""  # 「这一阵」（面板设的临时设置）也只给 AstrBot 管理员
         return "\n".join(
-            [head + self._doc_head(None, all_=bool(pol.get("all_groups")))]
+            [head + self._doc_head(None, all_=bool(pol.get("all_groups")))] + ([ht + "（面板「这一阵」设的，到点自己恢复）"] if ht else [])
             + private_status(self.store, str(event.get_sender_id() or ""), now, tz, admin=bool(pol.get("all_groups")), show=w,
                              ignore=self._hush_other_on())
         )
@@ -3760,7 +3845,18 @@ class FatfishGroupAdmin(Star):
         """让路表（core/yields.KNOWN）对照装了并启用的插件（fk.find_installed）。有插件装卸的钩子：缓存，装卸时作废；没有：每次现算"""
         if self._yields is None or not _HAS_PLUGIN_HOOKS:
             self._yields = YT.detect(lambda needles: fk.find_installed(self.context, needles))
-        return list(self._yields)
+        out = []
+        for r in self._yields:
+            r = dict(r)
+            if r.get("key") in YT.TALKS:
+                # 那个功能开没开每次现读它的配置（不进缓存：它的配置随时会改）；读不到 → None，体检照报建议
+                md = self._star_md(r.get("found"))
+                cfg = getattr(md, "config", None) if md is not None else None
+                if cfg is None and md is not None:
+                    cfg = getattr(getattr(md, "star_cls", None), "config", None)
+                r["on"] = YT.talks_on(r["key"], cfg)
+            out.append(r)
+        return out
 
     def _doc_angel(self):
         """天使之心的掌嘴词（core/angel_mute.slap_words，只读）：没装 → None；按这次运行知道的第一个群读（群模板可能不一样）"""
@@ -3920,21 +4016,23 @@ class FatfishGroupAdmin(Star):
         return [x for x in items if x.get("scope") == "global" or (key and x.get("_g") == key)]
 
     def _doc_head(self, gk=None, all_=False):
-        """/说了算 头一行后面接的那段：「 · 体检：1 项错误、2 项警告（发 /说了算 体检 看）」；出错 → ''"""
+        """/说了算 头一行后面接的那段（十.1，fishkit.check_status_line）：「 · 体检：正常」/
+        「 · 体检：有 1 件事要处理、2 条建议（发 /说了算 体检 看）」；出错 → ''"""
         try:
-            return " · " + CK.summary_line(self._doc_items(self._doctor_sync(), gk, all_), cmd=f"/{CMD} 体检")
+            items = self._doc_items(self._doctor_sync(), gk, all_)
+            return " · " + fk.check_status_line(fk.check_counts(items), f"/{CMD} 体检")
         except Exception as e:  # noqa: BLE001
             self._warn(f"算体检汇总出错（不影响使用）：{e!r}")
             return ""
 
     def _doc_brief(self):
-        """面板 state 里的体检条：{error, warn, ok, skip, tip, at, top}（几项错误 / 警告 / 提示；top = 最要紧的 3 条的标题，
-        红条「1 项错误：……」用）；出错 → None"""
+        """state 里顺带的体检汇总：{error, warn, info, ok, skip, at, headline}（面板外壳的状态块读 doctor 接口；这份给别的地方看）；
+        出错 → None"""
         try:
             rep = self._doctor_sync()
-            top = [{"status": str(x.get("status") or ""), "tip": bool(x.get("tip")), "title": CK.clip(CK.scrub(x.get("title")), 60)}
-                   for x in CK.problems(list(rep.get("items") or []))[:3]]
-            return dict(rep.get("summary") or {}, at=int(rep.get("at") or 0), top=top)
+            items = list(rep.get("items") or [])
+            c = fk.check_counts(items)
+            return dict(c, at=int(rep.get("at") or 0), headline=CK.scrub(fk.check_headline(c, items)))
         except Exception:  # noqa: BLE001
             return None
 
@@ -3966,7 +4064,9 @@ class FatfishGroupAdmin(Star):
             return None
         rep = await self._doctor()
         items = self._doc_items(rep, gk or None, all_=priv)
-        return CK.to_chat(rep, items, cmd=f"/{CMD} 体检", panel=self._web_ok, max_items=DOC_PRIVATE_MAX if priv else CK.CHAT_MAX)
+        # 十.1 的聊天格式（fishkit.check_chat）：只列要处理 / 建议，群里最多 6 条；提示、正常只数个数
+        return fk.check_chat(dict(rep, items=items), limit=DOC_PRIVATE_MAX if priv else fk.CHECK_CHAT_MAX, panel=self._web_ok,
+                             tips=2, panel_at=fk.panel_where(DISPLAY, plugin=PLUGIN_NAME)["text"])
 
     async def _boot_doctor(self, why="开机", *, booting=False, delay=0.0):
         """开机（initialize 之后）、平台加载完（on_platform_loaded 之后 DOC_BOOT_DELAY 秒）各跑一次体检：只把错误 / 警告写进日志
@@ -3977,7 +4077,7 @@ class FatfishGroupAdmin(Star):
             if self._closed:
                 return None
             rep = await self._doctor(force=True, booting=booting)
-            lines = CK.to_log(rep, cmd=f"/{CMD} 体检", why=why)
+            lines = fk.check_log(rep, cmd=f"/{CMD} 体检", why=why)  # 只写要处理 / 建议（提示不写成警告），最后一行汇总
             now = time.time()
             for ln in lines[:-1]:
                 if now - self._doc_logged.get(ln, -1e9) < DOC_RELOG_SEC:
@@ -4277,7 +4377,85 @@ class FatfishGroupAdmin(Star):
             "react": {"ok": int(self._react_stat.get("ok", 0)), "fail": int(self._react_stat.get("fail", 0)),
                       "last_err": str(self._react_stat.get("last_err") or "")[:40]},  # 这次运行贴表情贴上 / 没贴上几次（体检、面板用）
             "doctor": self._doc_brief(),  # 体检条（四.3）：几项错误 / 警告 / 提示 + 最要紧的 3 条标题；明细走 doctor 接口
+            # 「这一阵」（v0.3.0，统一做法十一.3）：现在临时生效的（面板设的）、选群下拉（见过的群 + 群列表）、「别理谁」下拉、时长档
+            "holds": self._holds_view(now, w),
+            "all": self._all_view(now),
+            "seen": self._seen_view(full),
+            "people": self._people_view(),
+            "hold_cfg": self._hold_cfg(),
+            "conf_overridden": self._confedit().overridden(now),  # 面板改过、又被开着的配置弹窗盖回去的（顶上挂一条）
         }
+
+    # ───────── 面板：「这一阵」（统一做法十一.3）─────────
+    def _holds_view(self, now, w):
+        """「现在临时生效的」：所有群那层（fk.Holds）+ 面板给单个群设的临时安静 / 静音（最上面那层是面板设的）+ 面板设的「别理他」。
+        每行 fishkit Holds.view() 的写法，带撤销（所有群 → unhold；单个群 → clear；别理他 → unignore），只有 ref 和打码的编号"""
+        rows = [dict(r, where="所有群") for r in self.holds.view(now)["rows"]]
+        for gk in list(self.store.groups):
+            c = self.store.temp_chain(gk, now)
+            if not c or c[0].get("by") != PANEL_BY:
+                continue
+            m, ref = c[0], self.masker.ref("k", gk)
+            rows.append({"id": ref, "kind": m["mode"], "what": MODE_NAME[m["mode"]], "where": w.g(gk), "gk": ref, "show": w.g(gk),
+                         "until": int(float(m["until"])), "until_text": fk.until_text(float(m["until"]), now, self._clock),
+                         "left": max(0, int(float(m["until"]) - now)), "by": PANEL_BY, "at": int(float(m.get("t") or now)),
+                         "undo": {"op": "clear", "ref": ref}})
+        for k, h in list(self.store.ignore.items()):
+            if not isinstance(h, dict) or h.get("by") != PANEL_BY or float(h.get("until") or 0) <= now:
+                continue
+            gk, _, uid = k.rpartition("|")
+            ref = self.masker.ref("i", k)
+            rows.append({"id": ref, "kind": "ignore", "what": "别理" + w.who(h.get("name"), uid), "where": w.g(gk), "gk": ref,
+                         "show": w.g(gk), "until": int(float(h["until"])),
+                         "until_text": fk.until_text(float(h["until"]), now, self._clock),
+                         "left": max(0, int(float(h["until"]) - now)), "by": PANEL_BY, "at": int(float(h.get("t") or now)),
+                         "undo": {"op": "unignore", "ref": ref}})
+        rows.sort(key=lambda r: (r["until"], r["id"]))
+        return {"rows": rows, "n": len(rows)}
+
+    def _all_view(self, now):
+        """「所有群」那一层（有状态的群那一块第一行用）→ {"mode", "mode_name", "until_text", "left"} / None"""
+        al = self.store.all_mode(now)
+        if al is None:
+            return None
+        return {"mode": al["mode"], "mode_name": MODE_NAME[al["mode"]], "until": int(al["until"]),
+                "until_text": fk.until_text(float(al["until"]), now, self._clock), "left": max(0, int(al["until"] - now))}
+
+    def _seen_view(self, full=False):
+        """选群下拉：见过的群（fk.SeenGroups，重启不空）+ 群列表里别的群 → [{ref, show, name}]（ref 是面板按钮认的「k:…」）"""
+        out = list(self.seen.view(full=full))
+        have = {r["ref"] for r in out}
+        for gk, info in list((self._known.get("groups") or {}).items())[:300]:
+            ref = self.masker.key("k", gk)  # 不登记进 Masker 的 ref 表（不挤掉别的）；按钮带回来 _from_ref 照样认得
+            if ref in have:
+                continue
+            row = {"ref": ref, "show": self._mv.g(gk), "name": P.mask_group_name((info or {}).get("name"))}
+            if full:
+                row.update(raw_id=gk.partition(":")[2], raw_name=P.full_group_name((info or {}).get("name")))
+            out.append(row)
+            have.add(ref)
+        return out
+
+    def _people_view(self):
+        """「别理谁」下拉：这次运行在群里说过话的人（新的在前，最多 PEOPLE_PANEL 个）→ [{ref（「i:…」= 群 + 人）, show, name}]。
+        只在内存里（重启后要等他们再说话）；按钮只带 ref"""
+        out = []
+        for k in reversed(list(self._people)):
+            gk, _, uid = k.rpartition("|")
+            if not gk or not uid:
+                continue
+            out.append({"ref": self.masker.ref("i", k), "show": self._mv.who(self._people.get(k), uid), "name": self._mv.g(gk)})
+            if len(out) >= PEOPLE_PANEL:
+                break
+        return out
+
+    def _hold_cfg(self):
+        """「这一阵」的时长档（小时）：没说多久时的默认时长 + 1 / 2 / 4 / 8 / 24 小时（超过「安静 / 静音最长几小时」的不列）+ 到明早 8 点"""
+        d = self._c("quiet_default_min", 30, 1, 1440) / 60
+        mx = self._c("max_hours", 24, 0.1, 720)
+        hs = sorted({round(d, 4)} | set(HOLD_HOURS))
+        hs = [h for h in hs if h <= mx + 1e-9] or [round(mx, 4)]
+        return {"hours": hs + ["morning"], "default": round(min(d, mx), 4), "max": mx}
 
     # ───────── 面板：群列表（get_group_list，缓存 10 分钟，只在打开面板 / 点「刷新群列表」时取）─────────
     def _known_kick(self, force=False):
@@ -4313,7 +4491,7 @@ class FatfishGroupAdmin(Star):
         groups, why, asked = {}, [], 0
         plats = self._platforms()
         if not plats:
-            why.append("没有 QQ（aiocqhttp）平台")
+            why.append("没有 QQ（aiocqhttp）平台：WebUI 左侧「机器人」里加一个")
         for plat in plats:
             try:
                 pid = str(plat.meta().id or "")
@@ -4321,7 +4499,7 @@ class FatfishGroupAdmin(Star):
                 continue
             bot = self._bot(plat)
             if bot is None or not callable(getattr(bot, "call_action", None)):
-                why.append("有个 QQ 平台还没连上")
+                why.append("有个 QQ 平台还没连上：WebUI 左侧「机器人」看看")
                 continue
             for sid in fk.connected_self_ids(bot)[:NICK_MAX] or [""]:
                 asked += 1
@@ -4391,23 +4569,30 @@ class FatfishGroupAdmin(Star):
             raise
         except Exception as e:  # noqa: BLE001
             self._warn(f"面板读状态出错：{e!r}")
-            return {"status": "error", "message": "读插件状态出错了（看日志）"}
+            return {"status": "error", "message": "读插件状态出错了（看日志：WebUI 左侧「数据与日志」→「日志」）"}
 
     async def web_doctor(self):
-        """面板「体检」页（GET，groupadmin-10）：三.2 的结构（面板是 AstrBot 管理员在用：全部的项）+ faq（「哪里不对」表）+
-        yields（让路表）。?refresh=1 =「重新检查」：不用 60 秒的缓存（至少隔 DOC_REFRESH_GAP 秒）"""
+        """面板状态块和「体检明细」（GET，groupadmin-10；十.2）：三.2 的结构（面板是 AstrBot 管理员在用：全部的项）+
+        headline（一句话状态，fishkit.check_headline：跟 /说了算 第一行同一句）+ peers（认得 / 装了的同类插件）；
+        要处理 / 建议的项带 faq（README「常见问题」里对应那一条）。?refresh=1 =「重新检查」：不用 60 秒的缓存（至少隔 DOC_REFRESH_GAP 秒）"""
         refresh = truthy(self._query().get("refresh"), False)
         d = self._doc
         if refresh and d and time.time() - d[0] < DOC_REFRESH_GAP:
             refresh = False
         try:
             rep = await self._doctor(force=refresh)
-            return {"status": "ok", "data": CK.public(rep, faq=CK.faq_rows(self._schema()), yields=YT.rows())}
+            items = list(rep.get("items") or [])
+            out = CK.public(rep, headline=fk.check_headline(fk.check_counts(items), items))
+            # 十一.2：每一项的「去改」从 ref 推（白名单里的项面板画控件，别的给直达地址 + 点法）；现在的值每次现读，不进缓存
+            out = fk.check_attach(out, schema=self._schema(), plugin=PLUGIN_NAME, name=DISPLAY, astrbot=self._astrbot_ver(),
+                                  conf=self._confedit(),
+                                  models=fk.model_choices(self.context, value=str(self.config.get("judge_provider_id") or "")))
+            return {"status": "ok", "data": out}
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             self._warn(f"面板体检出错：{e!r}")
-            return {"status": "error", "message": "体检出错了（看日志）"}
+            return {"status": "error", "message": "体检出错了（看日志：WebUI 左侧「数据与日志」→「日志」）"}
 
     async def web_spend(self):
         """面板花费页（GET，四.5）：只有数字，没有原话"""
@@ -4415,7 +4600,7 @@ class FatfishGroupAdmin(Star):
             return {"status": "ok", "data": self._spend_view()}
         except Exception as e:  # noqa: BLE001
             self._warn(f"面板读花费出错：{e!r}")
-            return {"status": "error", "message": "读花费出错了（看日志）"}
+            return {"status": "error", "message": "读花费出错了（看日志：WebUI 左侧「数据与日志」→「日志」）"}
 
     def _spend_view(self, now=None):
         """花费表（core/panel.spend_table）：用途 judge 一行一路（决策模型那一路只记次数）、今天 / 7 天 / 30 天、失败 / 熔断"""
@@ -4432,6 +4617,16 @@ class FatfishGroupAdmin(Star):
             cap_chat=self._judge_cap(chat=True), provider=str(self.config.get("judge_provider_id") or "").strip(),
             on=truthy(self.config.get("use_llm"), False), decision_api=fk.has_decision(self.context), breakers=brk,
         )
+        # 面板外壳（十.2）：钱写「约 ¥x」（价格配置是美元，按 fishkit.USD_CNY 折）；没填价格、今天没花 → 不写
+        usd = float(out.get("usd_today") or 0)
+        priced = P.usd_of({"in": 1, "hit": 1, "out": 1}, prices) > 0
+        money = fk.money_cny(usd) if priced and usd > 0 else ""
+        out["brief"]["money"] = money
+        out["money"] = f"约 {money}" if money else ""
+        ver = self._astrbot_ver()
+        for r in out.get("rows") or []:  # 去哪改（C8：外壳画在用途下面）：判断模型在模型提供商里加；别的两行是本插件选的模型
+            ref = "astrbot:providers.decision" if r.get("key") == "decision" else "plugin:judge_provider_id"
+            r["where"] = CK.where_of(ref, self._schema(), ver)
         out["at"] = int(now)
         return out
 
@@ -4450,6 +4645,8 @@ class FatfishGroupAdmin(Star):
         try:
             if str(body.get("op") or "") == "refresh_groups":
                 return await self._web_refresh(body)
+            if str(body.get("op") or "") == "hold" and str(body.get("kind") or "") == "ignore":
+                return await self._web_ignore(body)
             self._web_wait = None
             out = self._web_action(body)
             task, self._web_wait = self._web_wait, None
@@ -4460,7 +4657,7 @@ class FatfishGroupAdmin(Star):
             raise
         except Exception as e:  # noqa: BLE001
             self._warn(f"面板操作出错：{e!r}")
-            return {"status": "error", "message": "出错了，没改成（看日志）"}
+            return {"status": "error", "message": "出错了，没改成（看日志：WebUI 左侧「数据与日志」→「日志」）"}
 
     async def _web_refresh(self, body):
         """「刷新群列表」：离上次不到 KNOWN_GAP 秒就用刚才那份；正在取就等那一次；最多等 KNOWN_WAIT 秒"""
@@ -4503,7 +4700,7 @@ class FatfishGroupAdmin(Star):
             return None
         v = self.masker.reveal(ref)
         if v is None:
-            pool = {"k": list(self.store.groups) + list(self._known.get("groups") or {}), "h": list(self.store.hush),
+            pool = {"k": list(self.store.groups) + list(self._known.get("groups") or {}) + self.seen.keys(), "h": list(self.store.hush),
                     "i": list(self.store.ignore)}.get(kind) or []
             v = next((x for x in pool if self.masker.key(kind, x) == ref), None)
         return v
@@ -4565,6 +4762,64 @@ class FatfishGroupAdmin(Star):
         full = self._full_request(body.get("full"), body.get("fresh"))
         now, tz, msg, note = time.time(), self._tz(), "", ""
         w = self._mv
+        undo = None
+        if op == "set_conf":  # 面板就地改配置（白名单 CONF_PANEL；fk.ConfEdit：按 schema 校验、save_config，不重载插件）
+            r = self._confedit().set(str(body.get("key") or ""), body.get("value"))
+            if not r.get("ok"):
+                return {"status": "error", "message": r.get("msg") or "没改成"}
+            data = self.snapshot(full=full)
+            data["msg"] = r["msg"]
+            if r.get("undo"):
+                data["undo"] = r["undo"]
+            return {"status": "ok", "data": data}
+        if op == "conf_ack":
+            self._confedit().ack(body.get("key"))
+            self._save()
+            data = self.snapshot(full=full)
+            data["msg"] = "好，这一项不再提示。"
+            return {"status": "ok", "data": data}
+        if op == "hold":  # 「这一阵」：所有群 → fk.Holds；单个群 → 跟「安静 / 静音」按钮一样（set）
+            kind, scope = str(body.get("kind") or ""), str(body.get("scope") or "*")
+            if kind not in MODE_NAME:
+                return {"status": "error", "message": "不认识的操作"}
+            if not self._on():
+                return {"status": "error", "message": OFF_PANEL}
+            if scope == "*":
+                r = self.holds.add(kind, "*", hours=body.get("hours"), until=body.get("until"), show="所有群", now=now,
+                                   max_h=self._c("max_hours", 24, 0.1, 720))
+                if not r.get("ok"):
+                    return {"status": "error", "message": r.get("msg") or "没设上"}
+                self._save()
+                data = self.snapshot(full=full)
+                data["msg"] = r["msg"] + "群主、群管理员在群里撤不掉；要撤点「这一阵」里的「撤销」。"
+                data["undo"] = r["undo"]
+                return {"status": "ok", "data": data}
+            if str(body.get("until") or "") == "morning":
+                minutes = (fk.next_morning(self._clock, 8, now) - now) / 60
+            else:
+                try:
+                    minutes = float(body.get("hours")) * 60
+                except (TypeError, ValueError):
+                    return {"status": "error", "message": "时长看不懂：写小时数（比如 2）"}
+            body = dict(body, op="set", ref=scope, mode=kind, minutes=minutes)
+            op, ref = "set", scope
+            gk0 = self._from_ref(ref, "k")
+            if gk0 and not self.store.temp_chain(gk0, now):
+                undo = {"op": "clear", "ref": ref}  # 原来没有临时的：撤销 = 解除
+        if op == "unhold":  # 「这一阵」列表里的撤销
+            hid = str(body.get("id") or "")
+            if hid.startswith(tuple(k + "|" for k in HOLD_KINDS)):
+                r = self.holds.undo(hid, now=now)
+                self._save()
+                data = self.snapshot(full=full)
+                data["msg"] = r["msg"]
+                return {"status": "ok", "data": data}
+            if hid.startswith("k:"):
+                op, ref = "clear", hid
+            elif hid.startswith("i:"):
+                op, ref = "unignore", hid
+            else:
+                return {"status": "error", "message": STALE}
         if op == "refresh_groups":
             note = "群列表在后台取（群多的时候慢）：过一会儿刷新" if self._known_kick(force=True) else "刚取过：用的是刚才那份"
         elif op in ("unhush", "unignore"):
@@ -4596,17 +4851,22 @@ class FatfishGroupAdmin(Star):
             if op == "set" and mode not in MODE_NAME:
                 return {"status": "error", "message": "要选 quiet（安静）或 mute（静音）"}
             if op in ("set", "resident") and mode != "off" and not self._on():
-                return {"status": "error", "message": "总开关关着：设了也不生效（先在插件配置里打开总开关）"}
+                return {"status": "error", "message": OFF_PANEL}
             if op == "clear":
                 r = self.store.clear_mode(gk, 99, now)  # 面板是 AstrBot 的管理员在用：哪层临时层都能撤
                 old = r.get("old")
-                if r["how"] == "resident":
-                    msg = f"这个群是常驻「{MODE_NAME[old['mode']]}」：「解除」只撤临时的；要撤常驻档用「撤常驻」"
+                if r["how"] == "all":  # 这个群自己没有临时的，只有「所有群」那层（面板「这一阵」设的）
+                    msg = (f"这个群自己没设；是「所有群」那层「{MODE_NAME[old['mode']]}」（到 {hhmm(old['until'], now, tz)}）："
+                           "要撤点「这一阵」里的「撤销」")
+                elif r["how"] == "resident":
+                    msg = f"这个群是常驻「{MODE_NAME[old['mode']]}」：「解除」只撤临时的；要撤常驻档用「更多 ▾」里的「撤常驻」"
                 elif old:
                     self._emit(lambda x: f"{x.g(gk)} 面板里解除了「{MODE_NAME[old['mode']]}」"
                                + (f"，回到{_by_layer(x, r['now'])}" if (r.get("now") or {}).get("resident") else ""), gk, now)
-                    note = f"解除了「{MODE_NAME[old['mode']]}」" + (
-                        f"，回到{_by_layer(w, r['now'])}" if (r.get("now") or {}).get("resident") else "")
+                    nw = r.get("now") or {}
+                    note = f"解除了「{MODE_NAME[old['mode']]}」" + (f"，回到{_by_layer(w, nw)}" if nw.get("resident") else "") + (
+                        f"；「所有群」那层「{MODE_NAME[nw['mode']]}」还在（到 {hhmm(nw['until'], now, tz)}），要撤点「这一阵」里的「撤销」"
+                        if nw.get("all") else "")
                 else:
                     note = "这个群本来就是正常的"
                 if r["how"] in ("cleared", "partial"):
@@ -4655,7 +4915,7 @@ class FatfishGroupAdmin(Star):
 
                 self._emit(line, gk, now)
                 msg = (f"设好了：{w.g(gk)}「{MODE_NAME[mode]}」到 {hhmm(until, now, tz)}（{span_text(sec)}"
-                       + ("，按「最长多久」截了" if capped else "") + "）"
+                       + ("，按「安静 / 静音最长几小时」截了" if capped else "") + "）"
                        + (f"；到点回到{_by_layer(w, res)}" if res else "；到点自己恢复"))
                 if mode == "mute":
                     self._stop_inflight_group(gk)
@@ -4670,10 +4930,79 @@ class FatfishGroupAdmin(Star):
         data = self.snapshot(full=full)
         if msg or note:
             data["msg"] = msg or note
+        if undo:
+            data["undo"] = undo
         out = {"status": "ok", "data": data}
         if msg:
             out["message"] = msg
         return out
+
+    async def _panel_role(self, gk, uid):
+        """面板「别理他」：这个人在那个群的身份（没有事件：按「平台:群号」找机器人）→ "astrbot" / "owner" / "admin" / "member" / ""（查不到）"""
+        pid, _, gid = str(gk).partition(":")
+        try:
+            cfg = self.context.get_config(umo=f"{pid}:GroupMessage:{gid}") or {}
+            if fk.norm_id(uid) in {str(x).strip() for x in (cfg.get("admins_id") or [])}:
+                return "astrbot"
+        except Exception:  # noqa: BLE001
+            pass
+        bot = None
+        for plat in self._platforms():
+            try:
+                if str(plat.meta().id or "") == pid:
+                    bot = self._bot(plat)
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if bot is None:
+            return ""
+        sids = list(((self._known.get("groups") or {}).get(gk) or {}).get("sids") or []) or fk.connected_self_ids(bot)
+        try:
+            return str(await self._roles.get(bot, gid, uid, self_id=sids[0] if sids else None, no_cache=True) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    async def _web_ignore(self, body):
+        """面板「这一阵」→「别理他」N 小时：人只传 ref（「i:…」= 群 + 人，state 的 people 里给的）。跟群里说「别理他」一样的规矩：
+        不对群主 / 群管理员 / AstrBot 管理员用，查不到身份就不设；按面板的身份（AstrBot 管理员）记，到点自己恢复，
+        最长按「群友「别接我的话」管几小时」那项；撤销 = unignore"""
+        full = self._full_request(body.get("full"), body.get("fresh"))
+        if not self._on():
+            return {"status": "error", "message": OFF_PANEL}
+        if not self._hush_other_on():
+            return {"status": "error", "message": "「群管能让它别理某个群友（默认开）」在配置里关着（插件卡片上的齿轮，先打开「显示高级项」）"}
+        hk = self._from_ref(str(body.get("who") or ""), "i")
+        if not hk:
+            return {"status": "error", "message": STALE}
+        gk, _, uid = hk.rpartition("|")
+        now, tz, w = time.time(), self._tz(), self._mv
+        if str(body.get("until") or "") == "morning":
+            sec = fk.next_morning(self._clock, 8, now) - now
+        else:
+            try:
+                sec = float(body.get("hours")) * 3600
+            except (TypeError, ValueError):
+                return {"status": "error", "message": "时长看不懂：写小时数（比如 2）"}
+        if sec != sec or sec <= 0:
+            return {"status": "error", "message": "时长要大于 0"}
+        sec = clamp_span(sec, self._hush_other_sec(), self._c("hush_hours", 24, 0.1, 168) * 3600)
+        trole = await self._panel_role(gk, uid)
+        name = self._name_hint(gk, uid)
+        if trole in ROLE_TARGET:
+            return {"status": "error", "message": f"没设：{w.who(name, uid)} 是{ROLE_TARGET[trole]}（不对群主 / 群管理员 / AstrBot 管理员用）"}
+        if trole != "member":
+            return {"status": "error", "message": "没设：查不到他在群里的身份（QQ 连上了吗？查不到就不设）"}
+        until = now + sec
+        r = self.store.set_ignore(gk, uid, until, RANK[PANEL_ROLE], PANEL_BY, PANEL_BY, PANEL_ROLE, name, "", now)
+        if r["how"] == "kept":
+            return {"status": "error", "message": "没改：已经有人设了别理他"}
+        self._emit(lambda x: f"{x.g(gk)} 面板里让它别理{x.who(name, uid)}，到 {hhmm(until, now, tz)}（{span_text(sec)}）", gk, now)
+        self._save()
+        data = self.snapshot(full=full)
+        data["msg"] = (f"好了：{w.g(gk)} 先不理{w.who(name, uid)}（他的话 @ 它也不交给模型），到 {hhmm(until, now, tz)}"
+                       f"（{span_text(sec)}）自己恢复。")
+        data["undo"] = {"op": "unignore", "ref": self.masker.ref("i", hk)}
+        return {"status": "ok", "data": data}
 
     @staticmethod
     def _web_span_asked(minutes):

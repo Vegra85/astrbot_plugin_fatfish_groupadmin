@@ -1,34 +1,28 @@
 {
-  "enabled": {
-    "description": "开启 鱼力max · 群管说了算",
-    "type": "bool",
-    "default": true,
-    "obvious_hint": true,
-    "hint": "第一次用：填「它的名字」，再发 /说了算 体检，没有错误、警告就好了；群主 @ 它说「安静点」试试。关掉 = 什么都不管（被禁言了也照常叫模型）。"
-  },
   "owner_counts": {
     "description": "群主说了算",
     "type": "bool",
     "default": true,
-    "hint": "QQ 群主（NapCat 给的身份）@ 它或叫它名字说「安静点 / 闭嘴 / 可以说话了」算数。"
+    "obvious_hint": true,
+    "hint": "QQ 群主说的算数。第一次用：什么都不用填，群主 @ 它说「安静点」（只回 @）或「闭嘴」（只理群管）试试，再发 /说了算 体检。"
   },
   "admin_counts": {
     "description": "群管理员说了算",
     "type": "bool",
     "default": true,
-    "hint": "QQ 群管理员说的算数。只看 QQ 给的身份，嘴上说「我是管理」不算；认 AI 认出来的别人家的机器人就算是管理员也不算。"
+    "hint": "QQ 群管理员说的算数。只看 QQ 给的身份：改名片、嘴上说「我是管理」都不算。"
   },
   "astrbot_admin_counts": {
     "description": "AstrBot 管理员说了算",
     "type": "bool",
     "default": true,
-    "hint": "AstrBot 配置里「管理员 ID」里的人，在哪个群说都算（不管他在群里是什么身份）。"
+    "hint": "「配置文件 → 访问控制 → 管理员 →「管理员 ID」」里的 QQ 号，在哪个群说都算。那里默认没有 QQ 号，要用就把你的填进去（私聊它发 /sid 看得到）。"
   },
   "quiet_default_min": {
     "description": "没说多久时，安静 / 静音几分钟",
     "type": "int",
     "default": 30,
-    "hint": "群管只说「安静点」「闭嘴」没说多久，就按这么多分钟，到点自己恢复；说了「一小时」「到晚上」「到 8 点」就按他说的。"
+    "hint": "群管只说「安静点」（只回 @）或「闭嘴」（只理群管）没说多久，就按这么多分钟，到点自己恢复；说了「一小时」「到晚上」「到 8 点」就按他说的。"
   },
   "names": {
     "description": "它的名字 / 外号",
@@ -41,6 +35,13 @@
     "type": "bool",
     "default": false,
     "hint": "关着只是收起来：改过的高级项照样生效。"
+  },
+  "enabled": {
+    "description": "开启 鱼力max · 群管说了算",
+    "type": "bool",
+    "default": true,
+    "condition": {"show_advanced": true},
+    "hint": "关掉 = 什么都不管（被禁言了也照常叫模型）。想整个停用，也可以关掉插件卡片右上的开关。"
   },
   "max_hours": {
     "description": "安静 / 静音最长几小时",
@@ -117,7 +118,7 @@
     "type": "int",
     "default": 124,
     "condition": {"show_advanced": true, "react_on_change": true},
-    "hint": "默认 124（OK 手势）。同一个编号在不同 QQ 版本上显示可能不一样；协议端不支持贴表情就静默跳过。"
+    "hint": "默认 124（OK 手势）；常用的还有 76（赞）、66（爱心）。同一个编号在不同 QQ 版本上显示可能不一样；协议端不支持贴表情就静默跳过。"
   },
   "react_when_muted_at": {
     "description": "静音中被 @ 时贴个表情（默认关）",
@@ -138,14 +139,14 @@
     "type": "bool",
     "default": false,
     "condition": {"show_advanced": true},
-    "hint": "开了：群管让它静音的那一刻叫停这个群正在生成的回复，也会取消这个群正在跑的后台工具任务（取消了就没了）。关着：在途的那条到发出前再按状态拦。"
+    "hint": "开了：群管让它静音的那一刻叫停这个群正在生成的回复（跟 AstrBot 的 /stop 一样），也会取消这个群正在跑的后台工具任务。关着：正在生成的那条到发出前再按状态拦。"
   },
   "mute_blocks_tasks": {
     "description": "静音时也拦定时 / 后台任务（默认关）",
     "type": "bool",
     "default": false,
     "condition": {"show_advanced": true},
-    "hint": "开了：静音期间 AstrBot 的定时任务、后台任务到点不跑不发，拦下的就没了、不会补。关着：照常跑，只记一笔「静音中放行了几个」。被禁言时一律不跑。"
+    "hint": "开了：静音期间 AstrBot 的定时任务、后台任务到点不跑不发，拦下的就没了、不会补。关着：照常跑，只数个数。被禁言时一律不跑。"
   },
   "angel_clear_on_restore": {
     "description": "群管恢复时顺手清掉天使之心的静默（默认开）",
@@ -167,14 +168,14 @@
     "default": "",
     "_special": "select_provider",
     "condition": {"show_advanced": true, "use_llm": true},
-    "hint": "留空 = 先用 AstrBot 的决策模型，没配再用这个群的对话模型（往往最贵）"
+    "hint": "留空 = 先用 AstrBot 的判断模型（「模型提供商 → 判断」里加的），没配再用这个群的对话模型（往往最贵）。面板「体检明细」里也能直接选。"
   },
   "judge_daily_max": {
     "description": "拿不准时问模型：每天最多几次",
     "type": "int",
     "default": 100,
     "condition": {"show_advanced": true, "use_llm": true},
-    "hint": "到了就当天不再问，拿不准的照旧不改；按 AstrBot 的时区第二天清零，没问成的不算。用对话模型时这项没改过就按 30 次；填 0 = 不问。"
+    "hint": "到了就当天不再问，拿不准的照旧不改；按 AstrBot 的时区第二天清零，没问成的不算。没另选模型时最多 30 次；填 0 = 不问。"
   },
   "judge_timeout_sec": {
     "description": "拿不准时问模型：最多等几秒",
@@ -188,6 +189,7 @@
     "description": "价格：输入没命中缓存（美元 / 百万 token）",
     "type": "float",
     "default": 0.15,
+    "invisible": true,
     "condition": {"show_advanced": true, "use_llm": true},
     "hint": "只用来在面板把问模型用掉的 token 折成钱，默认按 DeepSeek。决策模型那一路拿不到 token 数，只记次数。"
   },
@@ -195,6 +197,7 @@
     "description": "价格：输入命中缓存（美元 / 百万 token）",
     "type": "float",
     "default": 0.003,
+    "invisible": true,
     "condition": {"show_advanced": true, "use_llm": true},
     "hint": "只用来在面板折算钱。同一段开头反复发，模型那边会缓存，命中的部分便宜很多。"
   },
@@ -202,6 +205,7 @@
     "description": "价格：输出（美元 / 百万 token）",
     "type": "float",
     "default": 0.6,
+    "invisible": true,
     "condition": {"show_advanced": true, "use_llm": true},
     "hint": "只用来在面板折算钱。模型回的字（含推理模型的思考部分）按这个价。"
   },
@@ -210,6 +214,6 @@
     "type": "bool",
     "default": false,
     "condition": {"show_advanced": true},
-    "hint": "开了：只有日志写完整的群号、QQ 号、名字和原话，30 分钟后自动回到打码（要再开：先关再开）；面板、指令回复照样打码。关着：日志里写编号（群#xxxx），名字只留第一个字。"
+    "hint": "开了：只有日志写完整的群号、QQ 号、名字和原话，30 分钟后自动回到打码，还要看就把这一项关掉再打开；面板、指令回复照样打码。关着：日志写编号。"
   }
 }

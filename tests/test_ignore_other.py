@@ -263,7 +263,9 @@ def left(p, uid, gk="napcat:" + GID):
 
 
 def hm(ts):
-    return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
+    """跟插件 core/when.hhmm 一样：不是今天的带「明天」（北京时间 23 点以后跑，「30 分钟后」就是明天 00:xx）"""
+    t, n = datetime.fromtimestamp(ts, TZ), datetime.now(TZ)
+    return ("明天 " if (t.date() - n.date()).days == 1 else "") + t.strftime("%H:%M")
 
 
 async def cmd(p, uid, text, **kw):
@@ -466,7 +468,8 @@ async def flow():
     check("让你别接" not in note_of(off, ev(ORANGE, "你好")) and "群管让它别理的" not in off._cmd(ev(ORANGE, "/说了算", cmd=True), ""),
           "关着：给模型的段、/说了算 都不写")
     r = await cmd(off, OWNER, f"/说了算 别理 {LI}")
-    check(r == "「群管让它别理某人」在配置里关着。", "关着：/说了算 别理 → 说一声", r)
+    check(r == "「群管能让它别理某个群友（默认开）」在配置里关着（插件卡片上的齿轮，先打开「显示高级项」）。",
+          "关着：/说了算 别理 → 说一声（用配置页上的项名，写清在哪）", r)
     r = await cmd(off, OWNER, f"/说了算 可以理 {WANG}")
     check(off.store.ignored(gk, WANG) is None and r.startswith("好，又会接"), "关着也能撤（清掉以前设的）", r)
     await off.terminate()

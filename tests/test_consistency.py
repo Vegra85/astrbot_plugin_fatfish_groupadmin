@@ -5,8 +5,9 @@
   A 配置键和代码对得上：_conf_schema.json 的每个键 main.py 都读到了，main.py 读的键 schema 里都有（show_advanced 只管界面）；
     老的 12 个键一个没少（键只增不减：改名、删掉、挪组，老用户的值都会丢）
   B 版本号：main.py 的 VERSION = metadata.yaml 的 version（去掉 v）
-  C 配置分层（统一做法二.2、二.4）：每项要么默认露出、要么挂了 show_advanced；照 WebUI 的 condition 规则数，
-    新手默认能看到的 ≤ 8 项（这个插件定的是 6 项）、‼️ ≤ 3 处（只给总开关）；新键都进高级
+  C 配置分层（统一做法二.2、二.4，v0.3.0 照十.3）：每项要么默认露出、要么挂了 show_advanced；照 WebUI 的 condition 规则数，
+    新手默认能看到的 ≤ 8 项（这个插件是 5 项：「开启」收进了高级项）、‼️ ≤ 3 处（只给默认露出的第一项「群主说了算」）；
+    新键都进高级；价格三项 invisible（键留着、值照样生效）
   D 写法：show_advanced 是 bool、默认 false；没有叫 hint 的键；每条 hint ≤ 120 字；每项有 type、description、default（类型对得上）
   E .py / .json / .html / .yaml 文件里没有 6 位以上的连续数字（README、CHANGELOG 在 tests/test_docs.py 查）
 """
@@ -34,7 +35,7 @@ OLD_KEYS = {  # v0.1.2 的 12 个键：只增不减
     "enabled", "quiet_default_min", "max_hours", "hush_hours", "owner_counts", "admin_counts", "astrbot_admin_counts",
     "names", "use_llm", "judge_provider_id", "notice", "log_raw",
 }
-SHOWN = ["enabled", "owner_counts", "admin_counts", "astrbot_admin_counts", "quiet_default_min", "names"]  # 二.4 定的 6 项
+SHOWN = ["owner_counts", "admin_counts", "astrbot_admin_counts", "quiet_default_min", "names"]  # 十.3：「开启」收进高级项以后的 5 项
 TYPES = {"int": int, "float": (int, float), "bool": bool, "string": str, "text": str, "list": list, "object": dict,
          "dict": dict, "template_list": list, "file": list}
 TYPE_DEFAULT = {"bool": False, "int": 0, "float": 0.0, "string": "", "text": "", "list": [], "object": {}, "dict": {},
@@ -87,19 +88,27 @@ bad_cond = [k for k, v in SCHEMA.items() for ck in (v.get("condition") or {}) if
 check(not bad_cond, "condition 里的键都在同一层（AstrBot 只在同一层找，找不到就永远不显示）", bad_cond)
 shown = [k for k, v in SCHEMA.items() if k not in UI_ONLY and visible(v)]
 check(len(shown) <= 8, f"照 WebUI 的 condition 规则数：新手默认能看到 {len(shown)} 项（≤ 8，不算 show_advanced）", shown)
-check(shown == SHOWN, "默认露出的就是定好的 6 项，顺序也对：总开关、三个「谁说了算」、默认时长、它的名字", shown)
+check(shown == SHOWN, "默认露出的就是定好的 5 项，顺序也对：三个「谁说了算」、默认时长、它的名字", shown)
 loud = [k for k, v in SCHEMA.items() if visible(v) and v.get("obvious_hint") and v.get("hint")]
-check(len(loud) <= 3 and loud == ["enabled"], f"‼️ 一共 {len(loud)} 处（≤ 3），只给总开关（第一次用看这里）", loud)
+check(len(loud) <= 3 and loud == ["owner_counts"] and "第一次用：" in SCHEMA["owner_counts"]["hint"],
+      f"‼️ 一共 {len(loud)} 处（≤ 3），只给默认露出的第一项（「第一次用」那句挪到这里）", loud)
+en = SCHEMA["enabled"]
+check(en.get("condition") == {"show_advanced": True} and not en.get("obvious_hint") and list(SCHEMA).index("enabled") == len(SHOWN) + 1,
+      "「开启」总开关收进高级项（挂 show_advanced），排在高级项第一个；不再带 ‼️", en)
+check(all(SCHEMA[k].get("invisible") is True for k in ("price_miss", "price_hit", "price_out"))
+      and not [k for k, v in SCHEMA.items() if v.get("invisible") and not k.startswith("price_")],
+      "价格三项 invisible（不在配置页显示、改过的照样生效），别的项都还看得见")
 check(all(v.get("hint") for v in SCHEMA.values() if v.get("obvious_hint")), "写了 obvious_hint 的都配了 hint（不然 ‼️ 不显示）")
-check(list(SCHEMA).index("show_advanced") == len(SHOWN), "「显示高级项」紧跟在 6 个常用项后面")
+check(list(SCHEMA).index("show_advanced") == len(SHOWN) and SCHEMA["show_advanced"]["description"] == "显示高级项",
+      "「显示高级项」（统一叫法）紧跟在 5 个常用项后面")
 new = sorted(keys - OLD_KEYS - UI_ONLY)
 check(new and all(SCHEMA[k].get("condition", {}).get("show_advanced") is True for k in new), "新加的键都进了高级", new)
 judge_keys = [k for k in keys if k.startswith("judge_") or k.startswith("price_")]
 check(all(SCHEMA[k].get("condition") == {"show_advanced": True, "use_llm": True} for k in judge_keys),
       "问模型那几项（judge_* / price_*）挂 {show_advanced: true, use_llm: true}：开了「问模型」才显示", judge_keys)
 jp = SCHEMA.get("judge_provider_id") or {}
-check(jp.get("_special") == "select_provider" and "选个便宜的" in jp.get("description", "") and "决策模型" in jp.get("hint", ""),
-      "选模型：select_provider、描述带「选个便宜的」、hint 写清留空先用决策模型", jp)
+check(jp.get("_special") == "select_provider" and "选个便宜的" in jp.get("description", "") and "判断模型" in jp.get("hint", "") and "模型提供商 → 判断" in jp.get("hint", ""),
+      "选模型：select_provider、描述带「选个便宜的」、hint 写清留空先用判断模型（WebUI 上叫「模型提供商 → 判断」）", jp)
 jt = SCHEMA.get("judge_timeout_sec") or {}
 check(jt.get("type") == "int" and jt.get("default") == 8 and jt.get("slider", {}).get("min") == 3 and jt.get("slider", {}).get("max") == 20,
       "judge_timeout_sec：int、默认 8、滑块 3～20", jt)

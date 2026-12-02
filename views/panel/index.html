@@ -5,603 +5,277 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>鱼力max · 群管说了算</title>
 <style>
-  :root { color-scheme: light; --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --line:#e5e7eb; --card:#f6f8fa; --accent:#2563eb;
-          --good:#0ca30c; --warn:#fab219; --serious:#ec835a; --bad:#d03b3b; --badfg:#b42318;
-          --wash-good:rgba(12,163,12,.10); --wash-warn:rgba(250,178,25,.18); --wash-bad:rgba(208,59,59,.10); --wash-acc:rgba(37,99,235,.08); }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { color-scheme: dark; --bg:#16181d; --fg:#e6e6e6; --muted:#9aa4b2; --line:#2c313a; --card:#1e2128;
-      --accent:#60a5fa; --badfg:#f87171; --wash-good:rgba(12,163,12,.18); --wash-warn:rgba(250,178,25,.16); --wash-bad:rgba(208,59,59,.20);
-      --wash-acc:rgba(96,165,250,.12); }
-  }
-  html[data-theme="dark"] { color-scheme: dark; --bg:#16181d; --fg:#e6e6e6; --muted:#9aa4b2; --line:#2c313a; --card:#1e2128;
-    --accent:#60a5fa; --badfg:#f87171; --wash-good:rgba(12,163,12,.18); --wash-warn:rgba(250,178,25,.16); --wash-bad:rgba(208,59,59,.20);
-    --wash-acc:rgba(96,165,250,.12); }
-  * { box-sizing:border-box; }
-  [hidden] { display:none !important; }
-  body { margin:0; padding:12px 16px 20px; background:var(--bg); color:var(--fg); font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  h2 { font-size:15px; margin:20px 0 8px; }
-  .muted { color:var(--muted); }
-  .small { font-size:12px; }
-  b, .num { font-weight:600; }
-  button { font:inherit; font-size:12px; padding:3px 9px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg);
-           cursor:pointer; margin:0 4px 3px 0; white-space:nowrap; }
-  button:hover { border-color:var(--accent); color:var(--accent); }
-  button:disabled { opacity:.5; cursor:default; }
-  button.mini { padding:0 6px; margin:0 0 0 4px; }
-  button.link { border:none; padding:0; margin:0 0 0 6px; color:var(--accent); background:none; }
-  button.warnbtn { border-color:var(--warn); }
-  input, select { font:inherit; font-size:13px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
-  /* 顶栏 */
-  .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 16px; padding-bottom:8px; border-bottom:1px solid var(--line); }
-  .top .name { font-size:16px; font-weight:600; }
-  .top .right { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .switch { display:inline-flex; align-items:center; gap:6px; cursor:pointer; user-select:none; }
-  .switch input { width:16px; height:16px; margin:0; }
-  .off-word { color:var(--badfg); font-weight:600; }
-  /* 黄条、体检条、提示 */
-  .ybar { margin:10px 0 0; padding:7px 12px; border-radius:8px; border:1px solid var(--warn); background:var(--wash-warn); }
-  .ybar button { margin:0 0 0 8px; }
-  .docbar { display:block; width:100%; text-align:left; margin:10px 0 0; padding:8px 12px; border-radius:8px; font-size:13px;
-            border:1px solid var(--line); border-left-width:4px; background:var(--card); color:var(--fg); white-space:normal; }
-  .docbar:hover { color:var(--fg); }
-  .docbar.bad { border-color:var(--bad); background:var(--wash-bad); }
-  .docbar.warn { border-color:var(--warn); background:var(--wash-warn); }
-  .docbar.good { border-color:var(--good); background:var(--wash-good); }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:1px; background:var(--muted); }
-  .bad .dot, .st-error .dot { background:var(--bad); }
-  .warn .dot, .st-warn .dot { background:var(--warn); }
-  .good .dot, .st-ok .dot { background:var(--good); }
-  .st-tip .dot { background:var(--accent); }
-  .st-skip .dot { background:var(--muted); }
-  .st { white-space:nowrap; }
-  #err { color:var(--badfg); margin:8px 0 0; }
-  #err:empty { display:none; }
-  .msg { margin:8px 0 0; padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:var(--wash-acc); }
-  .msg.bad { background:var(--wash-bad); border-color:var(--bad); }
-  /* 标签页 */
-  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 4px; }
-  .tabs button { font-size:13px; padding:4px 14px; border-radius:16px; margin:0; }
-  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .sec { display:none; }
-  .sec.on { display:block; }
-  /* 数字卡片 */
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; min-width:0; }
-  .card .label { color:var(--muted); font-size:12px; }
-  .card .value { display:block; font-size:22px; font-weight:600; line-height:1.3; }
-  .card .sub { color:var(--muted); font-size:12px; word-break:break-word; }
-  /* 群列表 */
-  .toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:6px 0 8px; }
-  .toolbar input[type=search] { min-width:220px; flex:1 1 220px; }
-  .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
-  table { border-collapse:collapse; width:100%; }
-  .wrap > table { min-width:760px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; font-size:12px; background:var(--card); white-space:nowrap; }
-  tr:last-child td { border-bottom:none; }
-  td.n { font-variant-numeric:tabular-nums; white-space:nowrap; }
-  tr.sub td { background:var(--card); }
-  .empty { color:var(--muted); padding:12px; }
-  .tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--line); white-space:nowrap; margin-right:4px; }
-  .tag.quiet { color:var(--accent); border-color:var(--accent); }
-  .tag.mute, .tag.ban { color:var(--badfg); border-color:var(--bad); }
-  .tag.res { border-color:var(--warn); background:var(--wash-warn); }
-  .pp { margin:0 0 3px; }
-  .reasons { margin:0; padding-left:18px; }
-  .reasons li { margin:2px 0; }
-  .log { padding-left:18px; margin:0; }
-  .log li { margin:2px 0; word-break:break-word; }
-  .more { margin:8px 0 0; }
-  .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
-  .row h2 { margin-right:auto; }
-  td.g { min-width:150px; }
-  td.g b { white-space:nowrap; }
-  footer { margin-top:24px; padding-top:10px; border-top:1px solid var(--line); }
-  .sel { user-select:all; overflow-wrap:anywhere; word-break:break-all; }
+  /* 外壳（fishkit_panel.js）自带样式；这里只放本插件那几块用的 */
+  .ga-tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--fp-line); white-space:nowrap; margin-right:4px; }
+  .ga-tag.quiet { color:var(--fp-acc); border-color:var(--fp-acc); }
+  .ga-tag.mute, .ga-tag.ban { color:var(--fp-badfg); border-color:var(--fp-bad); }
+  .ga-tag.res { border-color:var(--fp-warn); background:var(--fp-wash-warn); }
+  .ga-pp { margin:0 0 6px; }
+  .ga-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:6px 0 8px; }
+  .ga-bar input[type=search] { min-width:200px; flex:1 1 200px; }
+  .ga-g { min-width:140px; }
+  .ga-all { margin:0 0 8px; padding:6px 10px; border-radius:8px; border:1px solid var(--fp-line); background:var(--fp-wash-acc); }
+  .ga-log { padding-left:18px; margin:4px 0; }
+  .ga-log li { margin:2px 0; word-break:break-word; }
 </style>
 </head>
 <body>
-<header class="top">
-  <div><span class="name">鱼力max · 群管说了算</span> <span id="ver" class="muted"></span></div>
-  <div class="right">
-    <label class="switch" title="打开后 5 分钟自动关"><input type="checkbox" id="full"> 显示完整号码</label>
-    <span id="ago" class="muted small">还没读到</span>
-  </div>
-</header>
-<div id="fullbar" class="ybar" hidden>正在显示完整号码和群名，截图前记得关（<span id="fullleft"></span> 后自动关）<button type="button" id="fulloff">现在关</button></div>
-<div id="rawbar" class="ybar" hidden></div>
-<button type="button" id="docbar" class="docbar" hidden></button>
-<div id="err" role="alert"></div>
-<div id="msg" class="msg" role="status" hidden></div>
-<nav class="tabs" role="tablist">
-  <button type="button" role="tab" data-tab="d">体检</button>
-  <button type="button" role="tab" data-tab="o" class="on">总览</button>
-  <button type="button" role="tab" data-tab="s">花费</button>
-  <button type="button" role="tab" data-tab="f">哪里不对</button>
-</nav>
-
-<section id="sec-o" class="sec on">
-  <div class="cards" id="cards"></div>
-  <h2>各个群</h2>
-  <div class="small muted" id="allowed"></div>
-  <div class="toolbar">
-    <input id="q" type="search" placeholder="找群：编号（群#k3fa）或群名" autocomplete="off">
-    <label class="small">「安静 / 静音」按钮的时长
-      <select id="mins">
-        <option value="10">10 分钟</option>
-        <option value="30" selected>30 分钟</option>
-        <option value="60">1 小时</option>
-        <option value="120">2 小时</option>
-        <option value="240">4 小时</option>
-        <option value="480">8 小时</option>
-        <option value="720">12 小时</option>
-      </select>
-    </label>
-    <button type="button" data-op="refresh_groups">刷新群列表</button>
-    <span id="known" class="muted small"></span>
-  </div>
-  <div class="wrap"><table id="t-groups"></table></div>
-  <div class="more small muted" id="g-more"></div>
-  <h2>最近发生的</h2>
-  <ul class="log" id="log"></ul>
-</section>
-
-<section id="sec-d" class="sec">
-  <div class="row"><h2 id="d-head">体检</h2><button type="button" id="recheck">重新检查</button></div>
-  <p class="small muted">只读：不调模型、不连外网、不改任何设置。按 错误 → 警告 → 提示 → 查不了 → 正常 排。</p>
-  <div class="wrap"><table id="d-items"></table></div>
-  <h2>和别的插件一起装</h2>
-  <p class="small muted">让路表：这些插件跟本插件一起装会怎样、去它哪项关（本插件不去改别的插件）。</p>
-  <div class="wrap"><table id="d-yields"></table></div>
-</section>
-
-<section id="sec-s" class="sec">
-  <p><b id="s-note">默认不额外调模型；只有「拿不准时问一次模型」（默认关）会调。</b> <span id="s-on" class="muted"></span></p>
-  <p id="s-sum" class="muted"></p>
-  <div class="wrap"><table id="s-table"></table></div>
-  <p id="s-cap" class="small muted"></p>
-  <p id="s-price" class="small muted"></p>
-</section>
-
-<section id="sec-f" class="sec">
-  <p class="small muted">症状 → 先看什么 → 改哪项。跟 README「常见问题」、体检的「怎么改」是同一份。</p>
-  <div class="wrap"><table id="f-table"></table></div>
-</section>
-
-<footer class="small">
-  <div>号码和群名默认打码；面板只给 AstrBot 管理员看。</div>
-  <div class="muted">README：<span class="sel">github.com/Vegra85/astrbot_plugin_fatfish_groupadmin</span>（AstrBot 插件详情里也能看）·
-    反馈：在 GitHub 上提 issue（<span class="sel">github.com/Vegra85/astrbot_plugin_fatfish_groupadmin/issues</span>）—— 复制到浏览器里打开</div>
-</footer>
-
+<script src="fishkit_panel.js"></script>
 <script>
 (function () {
   "use strict";
-  var POLL = 15 * 1000;           // 15 秒轮询（标签页不在前台时暂停，正在操作时不刷）
-  var FULL_MS = 5 * 60 * 1000;    // 「显示完整号码」开 5 分钟自动关
-  var SHOWN = 100;                // 群列表先列这么多个（找群 / 点「全部列出来」看别的）
-  var $ = function (id) { return document.getElementById(id); };
-  var api = null, tab = "o", busy = false, lastOk = 0, full = false, fullUntil = 0, showAll = false, filter = "";
-  var st = null, doc = null, spend = null, docAt = 0, spendAt = 0;
-  var opened = {};                // 点开了「看原因」的群（按 ref 记：刷新以后照样开着；只在这个页面里）
+  // 鱼力max · 群管说了算的面板：顶栏、状态块、体检明细（带「去改」）、「这一阵」、花了多少、页脚、轮询这些都在共用的 fishkit_panel.js 里
+  // （统一做法十.2、十一），这里只画本插件自己的：「这一阵」的按钮（所有群 / 单个群 安静、静音，别理他 N 小时）、
+  // 「最有用的那一块」= 只列有状态的群（带「解除」），再加两个折叠块（各个群、今天拦下的）和排查用的「最近发生的」。
+  // 按钮只带 ref（后端认得回是哪个群 / 哪个人），页面上不靠原号码干活。
+  var SHOWN = 100;                 // 「各个群」先列这么多个（找群看别的）
+  var ui = { q: "" };              // 找群的字（只在这一页里记）
 
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
-    });
-  }
-  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  function msgOf(e) { return e && e.message ? e.message : String(e); }
-  function ago(t) {
-    if (!t) return "";
-    var s = Math.max(0, Math.floor(Date.now() / 1000 - t));
-    if (s < 60) return s + " 秒前";
-    if (s < 3600) return Math.floor(s / 60) + " 分钟前";
-    if (s < 86400) return Math.floor(s / 3600) + " 小时前";
-    return Math.floor(s / 86400) + " 天前";
-  }
-  function left(s) {
-    s = Math.max(0, s || 0);
-    if (s >= 3600) return Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分钟";
-    return Math.max(1, Math.ceil(s / 60)) + " 分钟";
-  }
-  function minsText(m) { return m >= 60 && m % 60 === 0 ? (m / 60) + " 小时" : m + " 分钟"; }
-  function minutes() { var v = parseInt($("mins").value, 10); return v > 0 ? v : 30; }
-  function fmt(n) { n = Number(n) || 0; return n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, "") + "万" : String(n); }
-  // 按钮只带 ref（后端认得回是哪个群 / 哪一条），页面上不靠原号码干活
-  function btn(o, label, cls) {
-    var a = ' data-op="' + esc(o.op) + '"';
-    if (o.ref != null) a += ' data-ref="' + esc(o.ref) + '"';
-    if (o.mode) a += ' data-mode="' + esc(o.mode) + '"';
-    return '<button type="button" class="' + (cls || "") + '"' + a + ">" + esc(label) + "</button>";
-  }
-  function by(text, rawBy, rawId) {     // 「群主「阿*」」；完整号码开着 →「群主「阿木」（QQ 号）」
-    if (!full || !rawBy) return text || "";
+  function F() { return window.FishPanel; }
+  function esc(s) { return F().esc(s); }
+  function minsText(m) { m = Math.round(m); return m >= 60 && m % 60 === 0 ? (m / 60) + " 小时" : m + " 分钟"; }
+  function defMins(st) { return Math.max(1, Math.round(Number((st.config || {}).quiet_default_min) || 30)); }
+  function by(text, rawBy, rawId) {   // 「群主「阿*」」；完整号码开着 →「群主「阿木」（QQ 号）」
+    if (!F().full || !rawBy) return text || "";
     var role = String(text || "").split("「")[0];
     return role + "「" + rawBy + "」" + (rawId && rawId !== rawBy ? "（" + rawId + "）" : "");
   }
-  function person(x) {
-    if (full && x.raw_id) return esc(x.raw_name || "某人") + ' <span class="muted">（' + esc(x.raw_id) + "）</span>";
-    return esc(x.name) + ' <span class="muted">' + esc(x.show) + "</span>";
-  }
-  function showErr(t) { $("err").textContent = t || ""; }
-  function toast(t, bad) {
-    var m = $("msg");
-    if (!t) { m.hidden = true; return; }
-    m.textContent = t;
-    m.className = "msg" + (bad ? " bad" : "");
-    m.hidden = false;
-  }
 
-  // ───────── 顶栏、体检条、黄条 ─────────
-  function renderTop(d) {
-    $("ver").innerHTML = esc("v" + (d.version || "?") + " · AstrBot " + (d.astrbot || "?") + " · 总开关：") +
-      (d.enabled ? "开" : '<span class="off-word">关（什么都不管）</span>');
-    var raw = $("rawbar");
-    if (d.log_raw_left > 0) {
-      raw.hidden = false;
-      raw.textContent = "排障中：日志正在写完整群号、QQ 号、名字和原话，还剩 " + Math.max(1, Math.ceil(d.log_raw_left / 60)) +
-        " 分钟自动回到打码（面板、存档照样打码）。";
-    } else {
-      raw.hidden = true;
-    }
-    var b = $("docbar"), dd = d.doctor, top, cls, text;
-    b.hidden = false;
-    if (!dd) {
-      b.className = "docbar";
-      b.innerHTML = '<span class="dot"></span><b>体检</b> 结果拿不到 <span class="muted">（点开去体检页看）</span>';
-      return;
-    }
-    top = (dd.top || [])[0];
-    if (dd.error) {
-      cls = "bad";
-      text = dd.error + " 项错误" + (top ? "：" + top.title : "") + (dd.warn ? "；另有 " + dd.warn + " 项警告" : "");
-    } else if (dd.warn) {
-      cls = "warn";
-      text = dd.warn + " 项警告" + (top ? "：" + top.title : "");
-    } else {
-      cls = "good";
-      text = "体检全过" + (dd.tip ? "（" + dd.tip + " 项提示）" : "");
-    }
-    b.className = "docbar " + cls;
-    b.innerHTML = '<span class="dot"></span><b>体检</b> ' + esc(text) + ' <span class="muted">（点开看）</span>';
-  }
-
-  // ───────── 今天的数字卡片 ─────────
-  function card(label, value, sub) {
-    return '<div class="card"><div class="label">' + esc(label) + '</div><span class="value">' + esc(value) + "</span>" +
-      (sub ? '<div class="sub">' + esc(sub) + "</div>" : "") + "</div>";
-  }
-  function renderCards(d) {
-    var c = d.cards || {}, bl = c.blocked || {};
-    var why = ["安静", "静音", "禁言", "别接他", "别理他", "定时任务"].filter(function (k) { return bl[k]; })
-      .map(function (k) { return k + " " + fmt(bl[k]); }).join(" · ");
-    var kinds = [["安静", c.quiet], ["静音", c.mute], ["常驻", c.resident], ["禁言", c.banned]]
-      .filter(function (x) { return x[1]; }).map(function (x) { return x[0] + " " + x[1]; }).join(" · ");
-    $("cards").innerHTML =
-      card("今天拦下", fmt(c.blocked_n || 0) + " 条", (why || "今天还没拦过") +
-        (c.let ? "；静音中放行了 " + c.let + " 个定时 / 后台任务（只记一笔）" : "")) +
-      card("拿不准时问模型（今天）", (c.judge_today || 0) + " / " + (c.judge_max || 0),
-        c.judge_on ? "开着：到上限就不问" : "没开：默认不额外调模型") +
-      card("有状态的群", fmt(c.groups_state || 0) + " 个", kinds || "都正常") +
-      card("说了「别接我的话」", fmt(c.hushed || 0) + " 人", "群管让它别理的 " + (c.ignored || 0) + " 人");
-    $("allowed").textContent = "能让它安静的：" + (d.allowed || "-") + "。面板里点的按 AstrBot 管理员算（群主、群管理员撤不掉、改不松），谁设的写「面板」。";
-  }
-
-  // ───────── 群列表 ─────────
-  function groupCell(g) {
-    var s = full && g.raw_id
-      ? "<b>群 " + esc(g.raw_id) + "</b>" + (g.raw_name ? " " + esc(g.raw_name) : "") + ' <span class="muted small">' + esc(g.show) + "</span>"
-      : "<b>" + esc(g.show) + "</b>" + (g.name ? " " + esc(g.name) : "");
-    var bits = [];
-    if (full && g.platform && multiPlat) bits.push("平台 " + g.platform);   // 几个 QQ 平台都在同一个群：开着完整号码时分得清
-    if (g.bot_role_name) bits.push("它是" + g.bot_role_name);
-    if (g.members) bits.push(g.members + " 人");
-    if (g.lost) bits.push("这次运行对不上是哪个群：点「刷新群列表」");
-    else if (!g.known && st && st.known && st.known.at) bits.push("不在群列表里（退群了？）");
-    return s + (bits.length ? '<div class="small muted">' + esc(bits.join(" · ")) + "</div>" : "");
-  }
   function stateCell(g) {
     var out = [];
     if (g.mode) {
-      out.push('<span class="tag ' + esc(g.mode) + '">' + esc(g.mode_name) + "</span>" + (g.resident_only ? '<span class="tag res">常驻</span>' : ""));
+      out.push('<span class="ga-tag ' + esc(g.mode) + '">' + esc(g.mode_name) + "</span>" + (g.resident_only ? '<span class="ga-tag res">常驻</span>' : ""));
       if (g.resident_only) {
-        out.push('<div class="small">' + esc(by(g.by, g.raw_by, g.raw_by_id)) + (g.resident ? " " + esc(g.resident.t_text) : "") +
-          " 设的，不会自己到点</div>");
+        out.push('<div class="fp-small">' + esc(by(g.by, g.raw_by, g.raw_by_id)) + (g.resident ? " " + esc(g.resident.t_text) : "") + " 设的，不会自己到点</div>");
       } else {
-        out.push('<div class="small">' + esc(by(g.by, g.raw_by, g.raw_by_id)) + " 设的，到 " + esc(g.until_text) + "（还有 " + left(g.left) + "）</div>");
+        out.push('<div class="fp-small">' + esc(by(g.by, g.raw_by, g.raw_by_id)) + " 设的</div>" +
+          '<div class="fp-small fp-muted">' + esc(F().until({ until: g.until, until_text: g.until_text, left: g.left })) + "</div>");
       }
-      if (g.said) out.push('<div class="small muted">「' + esc(g.said) + "」</div>");
+      if (g.said) out.push('<div class="fp-small fp-muted">「' + esc(g.said) + "」</div>");
       if (g.resident && !g.resident_only) {
-        out.push('<div class="small muted">到点回到常驻「' + esc(g.resident.mode_name) + "」（" +
+        out.push('<div class="fp-small fp-muted">到点回到常驻「' + esc(g.resident.mode_name) + "」（" +
           esc(by(g.resident.by, g.resident.raw_by, g.resident.raw_by_id)) + " 设的）</div>");
       }
     } else {
-      out.push('<span class="muted">正常</span>');
+      out.push('<span class="fp-muted">正常</span>');
     }
     if (g.ban) {
-      out.push('<div><span class="tag ban">' + (g.ban.whole ? "全员禁言" : "QQ 禁言") + '</span><span class="small">' +
+      out.push('<div><span class="ga-tag ban">' + (g.ban.whole ? "全员禁言" : "QQ 禁言") + '</span><span class="fp-small">' +
         (g.ban.whole ? "等解除" : "到 " + esc(g.ban.until_text)) + "，它什么都不发</span></div>");
     }
     return out.join("");
   }
   function peopleCell(g) {
+    var P = F();
     var out = (g.hush || []).map(function (h) {
-      return '<div class="pp">' + person(h) + ' <span class="small muted">说了别接他的话，到 ' + esc(h.until_text) + "</span>" +
-        btn({ op: "unhush", ref: h.ref }, "撤", "mini") + "</div>";
+      return '<div class="ga-pp">' + P.who(h) + P.btn("撤销", { op: "unhush", ref: h.ref }, { cls: "mini" }) +
+        '<div class="fp-small fp-muted">他说了别接他的话，到 ' + esc(h.until_text) + "</div></div>";
     }).concat((g.ignore || []).map(function (x) {
-      return '<div class="pp">' + person(x) + ' <span class="small muted">' + esc(by(x.by, x.raw_by, x.raw_by_id)) + "让它别理，到 " +
-        esc(x.until_text) + "</span>" + btn({ op: "unignore", ref: x.ref }, "撤", "mini") + "</div>";
+      return '<div class="ga-pp">' + P.who(x) + P.btn("撤销", { op: "unignore", ref: x.ref }, { cls: "mini" }) +
+        '<div class="fp-small fp-muted">' + esc(by(x.by, x.raw_by, x.raw_by_id)) + "让它别理，到 " + esc(x.until_text) + "</div></div>";
     }));
-    return out.join("") || '<span class="muted">没有</span>';
+    return out.join("") || '<span class="fp-muted">没有</span>';
   }
-  function keyOf(g) { return g.ref || "s:" + g.show; }
-  function blockedCell(g) {
-    var n = g.blocked_n || 0, s = n || g.let ? "<b>" + fmt(n) + "</b> 条" : '<span class="muted">0</span>';
-    var bl = g.blocked || {}, parts = Object.keys(bl).map(function (k) { return k + " " + bl[k]; });
-    if (parts.length) s += '<div class="small muted">' + esc(parts.join(" · ")) + "</div>";
-    if (g.let) s += '<div class="small muted">放行 ' + g.let + " 个定时任务</div>";
-    if ((g.recent || []).length) {
-      s += '<button type="button" class="link" data-toggle="' + esc(keyOf(g)) + '">' + (opened[keyOf(g)] ? "收起" : "看原因") + "</button>";
+  function groupInfo(g, st) {
+    var bits = [];
+    if (F().full && g.platform && st._multiPlat) bits.push("平台 " + g.platform);
+    if (g.bot_role_name) bits.push("机器人在这个群是" + g.bot_role_name);
+    if (g.members) bits.push(g.members + " 人");
+    if (g.lost) bits.push("这次运行对不上是哪个群：点「刷新群列表」");
+    else if (!g.known && st.known && st.known.at) bits.push("不在群列表里（退群了？）");
+    return F().group(g) + (bits.length ? '<div class="fp-small fp-muted">' + esc(bits.join(" · ")) + "</div>" : "");
+  }
+  function residentAsk(mode) {
+    return { title: "设成常驻「" + (mode === "mute" ? "静音" : "安静") + "」？", ok: "设常驻",
+      lines: ["常驻不会自己到点：一直" + (mode === "mute" ? "只回群主、管理员的 @" : "只回 @") + "，直到有人撤（「可以说话了」只撤临时的）。",
+        "想彻底关掉这个群的 AI：4.29.4 用 WebUI 左侧「自定义规则」，4.30 用「配置文件」顶上的「管理会话配置映射」。"] };
+  }
+  function moreBtns(g, P, withSet) {   // 一行只留安静 / 静音 / 解除，常驻、清禁言记录收进「更多 ▾」
+    var m = "";
+    if (withSet && !g.resident) {
+      m += P.btn("常驻安静", { op: "resident", ref: g.ref, mode: "quiet" }, { ask: residentAsk("quiet") }) +
+        P.btn("常驻静音", { op: "resident", ref: g.ref, mode: "mute" }, { ask: residentAsk("mute") });
     }
-    return s;
+    if (g.resident) m += P.btn("撤常驻", { op: "resident", ref: g.ref, mode: "off" });
+    if (g.ban) m += P.btn("清掉禁言记录", { op: "unban", ref: g.ref });
+    return P.menu(m, { key: "more:" + g.ref });
   }
-  function actionsCell(g) {
-    if (!g.ref) return '<span class="small muted">刷新群列表以后能操作</span>';
-    var m = minsText(minutes());
-    var s = btn({ op: "set", ref: g.ref, mode: "quiet" }, "安静 " + m) + btn({ op: "set", ref: g.ref, mode: "mute" }, "静音 " + m);
-    if (g.mode && !g.resident_only) s += btn({ op: "clear", ref: g.ref }, "解除");
-    if (g.resident) s += btn({ op: "resident", ref: g.ref, mode: "off" }, "撤常驻", "warnbtn");
-    else s += btn({ op: "resident", ref: g.ref, mode: "quiet" }, "常驻安静") + btn({ op: "resident", ref: g.ref, mode: "mute" }, "常驻静音");
-    if (g.ban) s += btn({ op: "unban", ref: g.ref }, "清掉禁言记录");
-    return s;
-  }
-  function reasonsRow(g) {
-    var lis = (g.recent || []).map(function (x) {
-      return "<li>" + '<span class="muted">' + esc(x.t_text) + "</span> " + esc(x.why) + " · " + esc(x.who) +
-        (x.said ? "「" + esc(x.said) + "」" : "") + (x.from && x.from !== "person" ? ' <span class="muted">（' + esc(x.from) + "）</span>" : "") + "</li>";
-    }).join("");
-    return '<tr class="sub"><td colspan="5"><div class="small muted">最近拦下的（新的在前，最多 10 条；人和原话打过码）：</div><ul class="reasons small">' +
-      lis + "</ul></td></tr>";
-  }
-  function match(g) {
-    if (!filter) return true;
-    var hay = [g.show, g.name, full ? g.raw_id : "", full ? g.raw_name : ""].join(" ").toLowerCase();
-    return hay.indexOf(filter) >= 0;
-  }
-  var multiPlat = false;
-  function renderGroups() {
-    if (!st) return;
-    var plats = {};
-    (st.groups || []).forEach(function (g) { if (g.platform) plats[g.platform] = 1; });
-    multiPlat = Object.keys(plats).length > 1;
-    var gs = (st.groups || []).filter(match), t = $("t-groups"), list = gs;
-    if (!filter && !showAll && gs.length > SHOWN) list = gs.slice(0, SHOWN);
+
+  // ───── 「最有用的那一块」：只列有状态的群 ─────
+  function renderMain(el, st, P) {
+    var gs = (st.groups || []).filter(function (g) { return g.state; });
+    var head = st.all ? '<div class="ga-all"><b>所有群：' + esc(st.all.mode_name) + "</b> " + esc(P.until(st.all)) +
+      ' <span class="fp-small fp-muted">（面板「这一阵」设的，在上面撤销；群主、群管理员在群里撤不掉）</span></div>' : "";
     if (!gs.length) {
-      t.innerHTML = '<tr><td class="empty">' + (filter ? "没找到对得上的群。" :
-        "现在没有哪个群在安静、被禁言，今天也没拦过；群列表还没取到的话点「刷新群列表」。" + (st.enabled ? "" : "（总开关关着）")) + "</td></tr>";
-    } else {
-      t.innerHTML = "<tr><th>群</th><th>状态（含常驻）· 谁设的 · 到几点 · QQ 禁言</th><th>今天拦下</th><th>说了别接他 / 群管让它别理</th><th>操作</th></tr>" +
-        list.map(function (g) {
-          return '<tr><td class="g">' + groupCell(g) + "</td><td>" + stateCell(g) + '</td><td class="n">' + blockedCell(g) + "</td><td>" +
-            peopleCell(g) + "</td><td>" + actionsCell(g) + "</td></tr>" + (opened[keyOf(g)] ? reasonsRow(g) : "");
-        }).join("");
+      el.innerHTML = head + '<div class="fp-empty">' + (st.all ? "单个群：" : "") + "现在没有哪个群在安静、静音或被 QQ 禁言，也没人说过「别接我的话」。" +
+        (st.enabled === false ? "（「开启 鱼力max · 群管说了算」关着：什么都不管）" : "") + "</div>";
+      return;
     }
+    el.innerHTML = head + P.table(["群", "现在", "不接谁", ""], gs.map(function (g) {
+      var a = "";
+      if (!g.ref) a = '<span class="fp-small fp-muted">刷新群列表以后能操作</span>';
+      else {
+        if (g.mode && !g.resident_only) a += P.btn("解除", { op: "clear", ref: g.ref });
+        a += moreBtns(g, P, false);
+      }
+      return [{ html: '<div class="ga-g">' + groupInfo(g, st) + "</div>" }, { html: stateCell(g) }, { html: peopleCell(g) }, { html: a }];
+    }));
+  }
+
+  // ───── 折叠块：各个群（能直接点安静 / 静音，按没说多久时的默认时长）─────
+  function match(g) {
+    if (!ui.q) return true;
+    var hay = [g.show, g.name, F().full ? g.raw_id : "", F().full ? g.raw_name : ""].join(" ").toLowerCase();
+    return hay.indexOf(ui.q) >= 0;
+  }
+  function blockedHtml(g, P) {
+    var n = g.blocked_n || 0, bl = g.blocked || {};
+    var c = n || g.let ? "<b>" + P.fmt(n) + "</b> 条" : '<span class="fp-muted">0</span>';
+    var parts = Object.keys(bl).map(function (k) { return k + " " + bl[k]; });
+    if (parts.length) c += '<div class="fp-small fp-muted">' + esc(parts.join(" · ")) + "</div>";
+    if (g.let) c += '<div class="fp-small fp-muted">放行 ' + g.let + " 个定时任务</div>";
+    return c;
+  }
+  function reasons(g) {   // 点开看详情：最近 10 条拦下的原因（人、原话存的时候就打过码）
+    if (!(g.recent || []).length) return "";
+    return '<div class="fp-small fp-muted">最近拦下的（新的在前）：</div><ul class="ga-log fp-small">' + g.recent.map(function (x) {
+      return "<li>" + '<span class="fp-muted">' + esc(x.t_text) + "</span> " + esc(x.why) + " · " + esc(x.who) +
+        (x.said ? "「" + esc(x.said) + "」" : "") + (x.from && x.from !== "person" ? ' <span class="fp-muted">（' + esc(x.from) + "）</span>" : "") + "</li>";
+    }).join("") + "</ul>";
+  }
+  function groupsTable(st, P) {
+    var gs = (st.groups || []).filter(match), list = gs;
+    if (!ui.q && gs.length > SHOWN) list = gs.slice(0, SHOWN);
+    var mins = defMins(st), m = minsText(mins);
+    var html = P.table(["群", "现在", "今天拦下", "操作"], list.map(function (g) {
+      var a = "";
+      if (!g.ref) a = '<span class="fp-small fp-muted">刷新群列表以后能操作</span>';
+      else {
+        a = P.btn("安静 " + m, { op: "set", ref: g.ref, mode: "quiet", minutes: mins }) + P.btn("静音 " + m, { op: "set", ref: g.ref, mode: "mute", minutes: mins });
+        if (g.mode && !g.resident_only) a += P.btn("解除", { op: "clear", ref: g.ref });
+        a += moreBtns(g, P, true);
+      }
+      return [{ html: '<div class="ga-g">' + groupInfo(g, st) + "</div>" }, { html: stateCell(g) }, { html: blockedHtml(g, P) }, { html: a }];
+    }), { empty: ui.q ? "没找到对得上的群。" : "机器人在的群还没取到：点「刷新群列表」。", more: function (i) { return reasons(list[i]); }, moreKey: "why" });
     var more = [];
-    if (list.length < gs.length) more.push('只列了前 ' + list.length + " 个（共 " + gs.length + " 个）<button type=\"button\" class=\"link\" id=\"showall\">全部列出来</button>");
+    if (list.length < gs.length) more.push("只列了前 " + list.length + " 个（共 " + gs.length + " 个）：用上面的「找群」");
     if (st.groups_more) more.push("另有 " + st.groups_more + " 个没状态、今天也没拦过的群没传过来（只传前 300 个）");
-    $("g-more").innerHTML = more.join("；");
+    return html + (more.length ? '<div class="fp-small fp-muted">' + esc(more.join("；")) + "</div>" : "");
+  }
+  function renderGroups(el, st, P) {
+    if (P.once(el, '<div class="fp-small fp-muted ga-allowed"></div>' +
+      '<div class="ga-bar"><input type="search" class="ga-q" placeholder="找群：编号（群#k3fa）或群名" autocomplete="off">' +
+      P.btn("刷新群列表", { op: "refresh_groups" }) + '<span class="fp-small fp-muted ga-known"></span></div><div class="ga-table"></div>')) {
+      el.querySelector(".ga-q").addEventListener("input", function (ev) {
+        ui.q = String(ev.target.value || "").trim().toLowerCase();
+        el.querySelector(".ga-table").innerHTML = groupsTable(F().st || st, F());
+      });
+    }
+    el.querySelector(".ga-allowed").textContent = "能让它安静的：" + (st.allowed || "-") +
+      "。这里的按钮按「没说多久时」的默认时长（" + minsText(defMins(st)) + "）；要别的时长、所有群一起，用最上面的「这一阵」。" +
+      "面板按 AstrBot 管理员算（群主、群管理员撤不掉、改不松），谁设的写「面板」。";
     var k = st.known || {};
-    $("known").textContent = k.busy ? "群列表：正在取……" :
+    el.querySelector(".ga-known").textContent = k.busy ? "群列表：正在取……" :
       (k.at ? "群列表：" + k.n + " 个群（" + k.age_text + "取的）" : "群列表：还没取过") + (k.why ? "；" + k.why : "");
-  }
-  function renderLog(d) {
-    $("log").innerHTML = (d.log || []).map(function (e) {
-      return '<li><span class="muted">' + ago(e.t) + "</span> " + esc(e.text) + "</li>";
-    }).join("") || '<li class="muted">还没有。</li>';
-  }
-  function render() {
-    if (!st) return;
-    renderTop(st);
-    renderCards(st);
-    renderGroups();
-    renderLog(st);
+    el.querySelector(".ga-table").innerHTML = groupsTable(st, P);
   }
 
-  // ───────── 体检页、哪里不对 ─────────
-  var ORDER = { error: 0, warn: 1, tip: 2, skip: 3, ok: 4 };
-  var KIND = { error: "错误", warn: "警告", tip: "提示", skip: "查不了", ok: "正常" };
-  function kindOf(x) { return x.status === "ok" && x.tip ? "tip" : x.status; }
-  function renderDoctor() {
-    if (!doc) return;
-    var s = doc.summary || {};
-    $("d-head").textContent = "体检（AstrBot " + (doc.astrbot || (st && st.astrbot) || "?") + "）：" + (s.error || 0) + " 项错误、" + (s.warn || 0) + " 项警告、" +
-      (s.ok || 0) + " 项正常" + (s.skip ? "、" + s.skip + " 项查不了" : "") + (s.tip ? "（其中 " + s.tip + " 项提示）" : "") + " · " + ago(doc.at) + "查的";
-    var items = (doc.items || []).slice().sort(function (a, b) { return ORDER[kindOf(a)] - ORDER[kindOf(b)]; });
-    $("d-items").innerHTML = "<tr><th>状态</th><th>项目</th><th>现在</th><th>影响</th><th>怎么改</th><th>去哪改</th></tr>" +
-      items.map(function (x) {
-        var k = kindOf(x);
-        return '<tr><td><span class="st st-' + esc(k) + '"><span class="dot"></span>' + esc(KIND[k] || k) + "</span></td><td><b>" + esc(x.title) +
-          '</b><div class="small muted">' + esc(x.group) + "</div></td><td>" + esc(x.now) + "</td><td>" + esc(x.why) + "</td><td>" + esc(x.fix) +
-          '</td><td class="small">' + esc(x.where) + "</td></tr>";
-      }).join("");
-    var found = {};
-    (doc.items || []).forEach(function (x) { if (String(x.id || "").indexOf("yield.") === 0) found[String(x.id).slice(6)] = true; });
-    $("d-yields").innerHTML = "<tr><th>插件</th><th>一起装会怎样</th><th>去它哪项关</th></tr>" + (doc.yields || []).map(function (y) {
-      return "<tr><td><b>" + esc(y.name) + "</b>" + (found[y.key] ? ' <span class="tag res">装了</span>' : "") + "</td><td>" + esc(y.kind) + "：" +
-        esc(y.what) + "</td><td>" + esc(y.off) + "</td></tr>";
-    }).join("");
-  }
-  function renderFaq() {
-    if (!doc) return;
-    $("f-table").innerHTML = "<tr><th>症状</th><th>先看什么</th><th>改哪项</th></tr>" + (doc.faq || []).map(function (e) {
-      var fx = (e.fix || []).map(function (f) {
-        return "<div>" + (f.where ? esc(f.where) + " → " : "") + esc(f.how) + "</div>";
-      }).join("") || '<span class="muted">按体检说的改</span>';
-      return "<tr><td><b>" + esc(e.symptom) + "</b></td><td>" + esc(e.look) + "</td><td>" + fx + "</td></tr>";
-    }).join("");
-  }
-  async function loadDoctor(refresh) {
-    try {
-      doc = await api.apiGet("doctor", refresh ? { refresh: 1 } : {});
-      docAt = Date.now();
-      renderDoctor();
-      renderFaq();
-    } catch (e) {
-      $("d-head").textContent = "体检：读不到（" + msgOf(e) + "）";
+  // ───── 折叠块：今天拦下的 ─────
+  function renderBlocked(el, st, P) {
+    var c = st.cards || {}, bl = c.blocked || {}, b = st.blocked || {};
+    var why = Object.keys(bl).filter(function (k) { return bl[k]; }).map(function (k) { return k + " " + P.fmt(bl[k]); }).join(" · ");
+    var h = "<div>" + (why || "今天还没拦过") + (c.let ? "；静音中放行了 " + c.let + " 个定时 / 后台任务（只数个数）" : "") + "</div>";
+    var rec = b.recent || [];
+    if (rec.length) {
+      h += '<div class="fp-small fp-muted" style="margin-top:6px">最近拦下的（新的在前；人和原话打过码）：</div><ul class="ga-log fp-small">' +
+        rec.map(function (x) {
+          return "<li><span class=\"fp-muted\">" + P.ago(x.t) + "</span> " + esc(x.show || "") + " · " + esc(x.why || "") + " · " + esc(x.who || "") +
+            (x.said ? "「" + esc(x.said) + "」" : "") + "</li>";
+        }).join("") + "</ul>";
     }
+    el.innerHTML = h;
   }
 
-  // ───────── 花费页 ─────────
-  function renderSpend() {
-    if (!spend) return;
-    $("s-note").textContent = spend.note || "";
-    $("s-on").textContent = spend.on_text || "";
-    $("s-sum").textContent = spend.summary || "";
-    var cols = spend.cols || [];
-    $("s-table").innerHTML = "<tr>" + cols.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr>" +
-      (spend.rows || []).map(function (r) {
-        return "<tr><td><b>" + esc(r.use) + '</b><div class="small muted">' + esc(r.after_cap) + "</div></td><td>" + esc(r.model) +
-          '</td><td class="n">' + esc(r.today_text) + '</td><td class="n">' + esc(r.tokens_text) + '</td><td class="n">' + esc(r.usd_text) +
-          '</td><td class="n">' + esc(r.d7_text) + '</td><td class="n">' + esc(r.d30_text) + "</td><td>" + esc(r.fail_text) + "</td></tr>";
-      }).join("");
-    $("s-cap").textContent = spend.cap_note || "";
-    $("s-price").textContent = spend.price_text || "";
-  }
-  async function loadSpend() {
-    try {
-      spend = await api.apiGet("spend", {});
-      spendAt = Date.now();
-      renderSpend();
-    } catch (e) {
-      $("s-sum").textContent = "花费读不到：" + msgOf(e);
-    }
+  // ───── 排查用：最近发生的 ─────
+  function renderDebug(el, st, P) {
+    var log = st.log || [];
+    el.innerHTML = '<div class="fp-small fp-muted">最近发生的（改了状态、谁说了什么；打过码）：</div>' +
+      (log.length ? '<ul class="ga-log">' + log.map(function (e) {
+        return '<li><span class="fp-muted">' + P.ago(e.t) + "</span> " + esc(e.text) + "</li>";
+      }).join("") + "</ul>" : '<div class="fp-empty">还没有。</div>') +
+      '<div class="fp-small fp-muted">要日志里临时写完整号码排障：插件卡片上的齿轮 →「日志写完整群号和原话（排障用，默认关）」（先打开「显示高级项」），' +
+      "30 分钟后自动回到打码。</div>";
   }
 
-  // ───────── 读状态、轮询 ─────────
-  async function loadState(extra) {
-    var params = Object.assign({}, full ? { full: 1 } : {}, extra || {});
-    var d = await api.apiGet("state", params);
-    if (!d || !d.groups) throw new Error("插件回的东西看不懂");
-    st = d;
-    lastOk = Date.now();
-    showErr("");
-    render();
-    return d;
+  // ───── 「这一阵」的按钮 ─────
+  function allAsk(word) {
+    return function (body) {
+      if (body.scope !== "*") return null;
+      var t = body.until === "morning" ? "到明早 8 点" : minsText(Number(body.hours || 0) * 60);
+      return { title: "所有群都" + word + " " + t + "？", ok: "所有群都" + word,
+        lines: ["到点自己恢复；按 AstrBot 管理员算，群主、群管理员在群里撤不掉（要撤点「这一阵」里的「撤销」）。",
+          "单个群自己设的照旧算，两个取更严的。"] };
+    };
   }
-  async function tick() {
-    if (busy || document.visibilityState === "hidden") return;
-    try {
-      await loadState();
-    } catch (e) {
-      showErr("读不到插件状态：" + msgOf(e));
-    }
-    if (tab === "s" && Date.now() - spendAt > 2 * POLL) loadSpend();
-    if ((tab === "d" || tab === "f") && Date.now() - docAt > 4 * POLL) loadDoctor(false);
-  }
-  function everySecond() {
-    $("ago").textContent = lastOk ? Math.max(0, Math.floor((Date.now() - lastOk) / 1000)) + " 秒前更新" : "还没读到";
-    if (full) {
-      var ms = fullUntil - Date.now();
-      if (ms <= 0) {
-        setFull(false);
-      } else {
-        $("fullleft").textContent = Math.floor(ms / 60000) + ":" + ("0" + Math.floor((ms % 60000) / 1000)).slice(-2);
-      }
-    }
-  }
-  async function setFull(on) {
-    full = !!on;
-    $("full").checked = full;
-    $("fullbar").hidden = !full;
-    fullUntil = full ? Date.now() + FULL_MS : 0;
-    if (!api) return;
-    try {
-      await loadState(full ? { full: 1, fresh: 1 } : {});   // 打开那一下带 fresh=1：后端记一行「面板打开了完整号码显示」（不带号码）
-    } catch (e) {
-      showErr("读不到插件状态：" + msgOf(e));
-    }
-    everySecond();
-  }
-  function showTab(t) {
-    tab = t;
-    ["o", "d", "s", "f"].forEach(function (k) { $("sec-" + k).classList.toggle("on", k === t); });
-    Array.prototype.forEach.call(document.querySelectorAll(".tabs [data-tab]"), function (b) {
-      b.classList.toggle("on", b.dataset.tab === t);
-      b.setAttribute("aria-selected", b.dataset.tab === t ? "true" : "false");
-    });
-    if ((t === "d" || t === "f") && (!doc || Date.now() - docAt > 4 * POLL)) loadDoctor(false);
-    if (t === "s") loadSpend();
+  function holdButtons(st) {
+    var off = st.enabled === false ? "「开启 鱼力max · 群管说了算」关着：设了也不生效（插件卡片上的齿轮，先打开「显示高级项」）" : "";
+    var noIgnore = (st.config || {}).hush_other_on === false ? "「群管能让它别理某个群友（默认开）」在配置里关着" : "";
+    return [
+      { label: "安静", kind: "quiet", why: off, ask: allAsk("安静") },
+      { label: "静音", kind: "mute", why: off, ask: allAsk("静音") },
+      { label: "别理他", kind: "ignore", who: true, noScope: true, why: off || noIgnore }
+    ];
   }
 
-  // ───────── 按钮 ─────────
-  async function act(body, b) {
-    if (!api || busy) return;
-    busy = true;                    // 正在操作时不刷
-    if (b) b.disabled = true;
-    try {
-      var d = await api.apiPost("action", Object.assign({}, body, full ? { full: 1 } : {}));
-      if (d && d.groups) {
-        st = d;
-        lastOk = Date.now();
-        render();
-      }
-      toast((d && d.msg) || "好了。", false);
-      showErr("");
-    } catch (e) {
-      toast("没改成：" + msgOf(e), true);
-      try { await loadState(); } catch (e2) { /* 页面过期了（插件重启过）：上面那句已经说了 */ }
-    } finally {
-      busy = false;
-      if (b) b.disabled = false;
-    }
+  if (!window.FishPanel) {   // fishkit_panel.js 没加载上（文件缺了 / 被拦了）：至少说一句人话
+    document.body.textContent = "面板脚本 fishkit_panel.js 没加载上：插件卡片底部最右的「⋯」→「重新安装」，或者到插件的 GitHub 页面反馈。";
+    return;
   }
-  document.addEventListener("click", function (ev) {
-    var t = ev.target;
-    var tb = t.closest("[data-tab]");
-    if (tb) { showTab(tb.dataset.tab); return; }
-    if (t.closest("#docbar")) { showTab("d"); return; }
-    if (t.closest("#fulloff")) { setFull(false); return; }
-    if (t.closest("#recheck")) {
-      t.closest("#recheck").disabled = true;
-      loadDoctor(true).then(function () { $("recheck").disabled = false; return tick(); });
-      return;
-    }
-    if (t.closest("#showall")) { showAll = true; renderGroups(); return; }
-    var tg = t.closest("[data-toggle]");
-    if (tg) {
-      var k = tg.dataset.toggle;
-      if (opened[k]) delete opened[k]; else opened[k] = true;
-      renderGroups();
-      return;
-    }
-    var b = t.closest("button[data-op]");
-    if (!b) return;
-    var body = { op: b.dataset.op };
-    if (b.dataset.ref) body.ref = b.dataset.ref;
-    if (b.dataset.mode) body.mode = b.dataset.mode;
-    if (body.op === "set") body.minutes = minutes();
-    act(body, b);
+  window.FishPanel.mount({
+    name: "群管说了算",
+    plugin: "astrbot_plugin_fatfish_groupadmin",
+    repo: "github.com/Vegra85/astrbot_plugin_fatfish_groupadmin",
+    poll: 15,
+    openParams: { open: 1 },   // 刚打开：群列表超过 10 分钟没取就去 QQ 取一次（轮询不打 QQ）
+    stats: function (st, P) {
+      var c = st.cards || {}, out = [];
+      if (st.all) {   // 所有群那层开着：「所有群安静到 21:00（还有 1 小时 5 分）」；单个群自己设的有才写（0 个不写，免得读成「所有群安静 · 0 个群在安静」）
+        out.push("所有群" + st.all.mode_name + P.until(st.all));
+        if (c.quiet) out.push("另有 " + c.quiet + " 个群自己设了安静");
+        if (c.mute) out.push("另有 " + c.mute + " 个群自己设了静音");
+      } else out.push((c.quiet || 0) + " 个群在安静", (c.mute || 0) + " 个群在静音");
+      if (c.banned) out.push(c.banned + " 个群被 QQ 禁言");
+      return out;
+    },
+    banner: function (st) {
+      return st.log_raw_left > 0 ? "排障中：日志正在写完整群号、QQ 号、名字和原话，还剩 " + Math.max(1, Math.ceil(st.log_raw_left / 60)) +
+        " 分钟自动回到打码（面板、存档照样打码）。" : "";
+    },
+    onState: function (st) {
+      var plats = {};
+      (st.groups || []).forEach(function (g) { if (g.platform) plats[g.platform] = 1; });
+      st._multiPlat = Object.keys(plats).length > 1;   // 几个 QQ 平台都在同一个群：开着完整号码时分得清
+    },
+    holds: {
+      title: "这一阵（临时，到点自己恢复）",
+      help: "安静 = 只回 @ 它的；静音 = 只理群主、群管理员的 @；别理他 = 选的那个人的话（@ 它也算）先不交给模型。" +
+        "这里设的按 AstrBot 管理员算，群主、群管理员在群里撤不掉。要一直这样（不到点）：在那个群发 /说了算 常驻 安静。",
+      scopes: function (st) { return [{ ref: "*", show: "所有群" }].concat(st.seen || []); },
+      hours: function (st) { return (st.hold_cfg || {}).hours; },
+      hoursDefault: function (st) { return (st.hold_cfg || {}).default; },
+      person: { list: function (st) { return st.people || []; }, placeholder: "别理谁…（这次运行在群里说过话的）",
+        empty: "别理谁：这次运行还没人说过话", need: "先在「别理谁」下拉里选一个人（这次运行在群里说过话的）。" },
+      buttons: holdButtons,
+      empty: "现在没有临时设置，全按配置走。"
+    },
+    main: { title: "有状态的群", render: renderMain },
+    folds: [
+      { key: "groups", title: function (st) { return "各个群（" + ((st.groups || []).length + (st.groups_more || 0)) + " 个）"; }, render: renderGroups },
+      { key: "blocked", title: function (st) { return "今天拦下的（" + ((st.cards || {}).blocked_n || 0) + " 条）"; }, render: renderBlocked }
+    ],
+    debug: { title: "排查用（最近发生的）", render: renderDebug },
+    isState: function (d) { return !!(d && d.groups); }
   });
-  $("full").addEventListener("change", function () { setFull($("full").checked); });
-  $("q").addEventListener("input", function () { filter = $("q").value.trim().toLowerCase(); renderGroups(); });
-  $("mins").addEventListener("change", renderGroups);
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") tick(); });
-
-  async function start() {
-    for (var i = 0; i < 50 && !window.AstrBotPluginView; i++) await sleep(100);   // 等桥最多 5 秒
-    api = window.AstrBotPluginView || window.AstrBotPluginPage;
-    if (!api) { showErr("这个页面要在 AstrBot 的插件页面里打开。"); return; }
-    try { await Promise.race([api.ready(), sleep(5000)]); } catch (e) { /* 拿不到主题也照样读 */ }
-    try {
-      await loadState({ open: 1 });   // 刚打开：群列表超过 10 分钟没取就去 QQ 取一次（轮询不打 QQ）
-    } catch (e) {
-      showErr("读不到插件状态：" + msgOf(e));
-    }
-    setInterval(tick, POLL);
-    setInterval(everySecond, 1000);
-  }
-  window.addEventListener("load", start);
 })();
 </script>
 </body>

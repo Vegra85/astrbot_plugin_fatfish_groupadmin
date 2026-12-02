@@ -198,7 +198,7 @@ async def section_d():
     check(mode(p) is None and "在要安静的那个群里发" in r, "私聊 /说了算 安静（指定群号的那条不做）→ 去那个群里发", r)
     p2 = plugin({"enabled": False}, d="d2")
     r = await p2._cmd_run(ev(OWNER, "/说了算 安静", cmd=True), "安静")
-    check(mode(p2) is None and "总开关关着" in r, "总开关关着：不改", r)
+    check(mode(p2) is None and "「开启 鱼力max · 群管说了算」关着" in r, "「开启」关着：不改（写配置页上真有的项名）", r)
     for x in (p, p2):
         await x.terminate()
 
@@ -219,7 +219,8 @@ async def section_e():
     now = M.time.time()
     p.store.set_hush(GK, ORANGE, now + 3600, "小橙", "别理我", now)
     r = p._cmd(ev(ORANGE, "/说了算 我", cmd=True), "我")
-    check(re.search(r"你说过「别接我的话」：到 \d\d:\d\d（说「可以理我了」撤掉）", r), "说过「别接我的话」的：附上到几点", r)
+    check(re.search(r"你说过「别接我的话」：到 (?:明天 )?\d\d:\d\d（说「可以理我了」撤掉）", r),
+          "说过「别接我的话」的：附上到几点（北京时间 23 点以后跑是「明天 00:xx」）", r)
     r = p._cmd(ev(WANG, "/说了算 我", role="", cmd=True), "我")
     check(r.startswith("QQ 没给你在本群的身份（协议端没带）→ 按群员算"), "协议端没带 role：一眼看得出来", r)
     r = p._cmd(ev(ASTR, "/说了算 我", group="", admin=True, cmd=True), "我")

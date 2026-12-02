@@ -8,6 +8,9 @@
 群管让它别理某个群友（groupadmin-C3）：单独一张表 ignore，键是「群|QQ」，带到点时间和设的人的身份（谁设的谁撤，身份高的也能撤）。
 层记录、「别接我的话」、别理他、常驻档里另存 mid（触发它的那条消息的 message_id，给以后「撤回就撤销」留的口子；现在不用、不显示）。
 整个存成一个 dict，main.py 负责写进 plugin_data。
+「所有群」那一层（v0.3.0，面板「这一阵」设的「所有群安静 / 静音 N 小时」）不存在这里：main.py 存在 fishkit 的 Holds 里，
+构造时传 all_layer（now → 那一层 / None）进来。mode() 取「这个群自己的」和「所有群」里更严的（一样严取管得更久的）；
+它按面板的身份（AstrBot 管理员）算：群主、群管理员在群里改不松、撤不掉（put_mode → denied / kept，clear_mode → denied）。
 """
 
 import time
@@ -47,9 +50,10 @@ def _with_mid(rec, mid):
 
 
 class GroupStore:
-    def __init__(self, data=None, clock=time.time):
+    def __init__(self, data=None, clock=time.time, all_layer=None):
         d = data if isinstance(data, dict) else {}
         self.clock = clock
+        self.all_layer = all_layer  # callable(now) → 「所有群」那一层（{"mode", "until", "rank", "role", "name", "by", "all": True}）/ None
         self.groups = d.get("groups") if isinstance(d.get("groups"), dict) else {}
         self.hush = d.get("hush") if isinstance(d.get("hush"), dict) else {}
         self.ignore = d.get("ignore") if isinstance(d.get("ignore"), dict) else {}  # 群管让它别理的人（老存档没有 = 空）
@@ -101,10 +105,36 @@ class GroupStore:
             out.append(r)
         return out
 
-    def mode(self, gk, now=None):
-        """这个群现在的安静 / 静音（最上面还在生效的那层；临时层都过了点 → 常驻档；都没有 = None）"""
+    def all_mode(self, now=None):
+        """「所有群」那一层（面板「这一阵」设的）→ 那一层（带 all=True）/ None。all_layer 出错当没有"""
+        now = self.clock() if now is None else now
+        try:
+            a = self.all_layer(now) if callable(self.all_layer) else None
+        except Exception:  # noqa: BLE001
+            a = None
+        if not isinstance(a, dict) or a.get("mode") not in MODE_NAME or _num(a.get("until")) <= now:
+            return None
+        return dict(a, all=True)
+
+    def own_mode(self, gk, now=None):
+        """只看这个群自己的（不算「所有群」那层）"""
         c = self.chain(gk, now)
         return c[0] if c else None
+
+    def mode(self, gk, now=None):
+        """这个群现在的安静 / 静音：这个群自己的（最上面还在生效的那层；临时层都过了点 → 常驻档）和「所有群」那层里更严的
+        （一样严：取管得更久的；常驻档算最久）。都没有 = None"""
+        now = self.clock() if now is None else now
+        own = self.own_mode(gk, now)
+        al = self.all_mode(now)
+        if al is None or (gk == "*"):
+            return own
+        if own is None:
+            return al
+        so, sa = STRICT[own["mode"]], STRICT[al["mode"]]
+        if sa > so or (sa == so and not own.get("resident") and _num(al.get("until")) > _num(own.get("until"))):
+            return al
+        return own
 
     def put_mode(self, gk, mode, until, rank, by="", name="", role="", said="", now=None, mid=""):
         """群管让它安静 / 静音 → {"how": set（换掉）/ stack（加在上面）/ kept（下面那层本来就更严或一样、管得更久）/
@@ -118,6 +148,12 @@ class GroupStore:
         c = self.chain(gk, now)
         base = next((r for r in c if rank_of(r) > rank), None)
         res = self.resident(gk)
+        al = self.all_mode(now)
+        if al is not None and rank_of(al) > rank:  # 「所有群」那层（面板设的，按 AstrBot 管理员算）：他改不松
+            if STRICT[mode] < STRICT[al["mode"]]:
+                return {"how": "denied", "rec": None, "base": al, "resident": res, "under": None}
+            if STRICT[mode] == STRICT[al["mode"]] and float(until) <= _num(al.get("until")):
+                return {"how": "kept", "rec": None, "base": al, "resident": res, "under": None}
         rec = _with_mid({
             "mode": mode, "until": float(until), "rank": int(rank), "by": str(by), "name": str(name)[:24],
             "role": str(role), "said": str(said)[:60], "t": float(now),
@@ -146,8 +182,21 @@ class GroupStore:
     def clear_mode(self, gk, rank=99, now=None):
         """撤掉他能撤的那几层（只撤临时层：常驻档只有 clear_base 撤得掉）→ {"how": none（本来就没有）/
         resident（只剩常驻档：「可以说话了」撤不掉它）/ denied（最上面那层身份比他高）/ cleared（全撤了）/
-        partial（撤了上面的，回到身份比他高的那层或者常驻档）, "old": 原来最上面那层, "now": 撤完以后生效的那层}"""
+        partial（撤了上面的，回到身份比他高的那层或者常驻档）, "old": 原来最上面那层, "now": 撤完以后生效的那层}。
+        「所有群」那层不在这里撤（面板「这一阵」的撤销）：这个群自己没有、只有它 → 身份比它低 denied，面板 all；
+        撤了这个群自己的、它还在 → partial（now = 它）"""
         now = self.clock() if now is None else now
+        r = self._clear_own(gk, rank, now)
+        al = self.all_mode(now)
+        if al is None or gk == "*":
+            return r
+        if r["how"] == "none":
+            return {"how": "denied" if rank_of(al) > rank else "all", "old": al, "now": al}
+        if r["how"] in ("cleared", "partial"):
+            return dict(r, how="partial", now=self.mode(gk, now))
+        return r
+
+    def _clear_own(self, gk, rank, now):
         c = self.chain(gk, now)
         g = self.groups.get(gk)
         if not c or c[0].get("resident"):
@@ -428,7 +477,7 @@ class GroupStore:
     def groups_with_state(self, now=None):
         """有状态的群（安静 / 静音 / 常驻档 / 禁言 / 有人说了别接他 / 群管让它别理谁）→ [群]"""
         now = self.clock() if now is None else now
-        gs = {gk for gk in self.groups if self.mode(gk, now) or self.ban(gk, now)}
+        gs = {gk for gk in self.groups if gk != "*" and (self.own_mode(gk, now) or self.ban(gk, now))}
         gs |= {k.rpartition("|")[0] for k, h in self.hush.items() if isinstance(h, dict) and _num(h.get("until")) > now}
         gs |= {k.rpartition("|")[0] for k, h in self.ignore.items() if isinstance(h, dict) and _num(h.get("until")) > now}
         return sorted(gs)

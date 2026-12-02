@@ -154,9 +154,9 @@ def plugin_lines(text):
 
 
 def boot_doctor_ok(text):
-    """开机 / 平台加载完那两次体检：日志里只有问题行（【错误】【警告】）和一行汇总 → (行, 不合规的行)"""
+    """开机 / 平台加载完那两次体检：日志里只有问题行（【要处理】【建议】，提示不写）和一行汇总 → (行, 不合规的行)"""
     lines = [ln for ln in plugin_lines(text) if "体检【" in ln or "体检（开机）" in ln or "体检（平台加载完）" in ln]
-    bad = [ln for ln in lines if not ("体检【错误】" in ln or "体检【警告】" in ln or "体检（开机）：" in ln or "体检（平台加载完）：" in ln)]
+    bad = [ln for ln in lines if not ("体检【要处理】" in ln or "体检【建议】" in ln or "体检（开机）：" in ln or "体检（平台加载完）：" in ln)]
     return lines, bad
 
 
@@ -606,8 +606,27 @@ async def main():
             async with s.get(f"{base}/state") as r:
                 check(r.status in (401, 403), f"没登录读不到（{r.status}）")
             async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
-                raw = json.dumps(await r.json(content_type=None), ensure_ascii=False)
+                entry = await r.json(content_type=None)
+                raw = json.dumps(entry, ensure_ascii=False)
             check(r.status == 200 and "/_t/" in raw, "面板页 panel 认出来了（插件页面里能打开）", raw[:300])
+            # 共用的面板外壳是 index.html 旁边的 fishkit_panel.js（相对路径）：从 AstrBot 发页面的那个带 token 的地址拿，两个文件都要拿得到
+            m = re.search(r'(/api/v1/plugins/[^"\s]+?/views/panel/_t/[^"\s/]+/)', raw)
+            page_url = f"http://127.0.0.1:{DASH_PORT}{m.group(1)}" if m else ""
+            html = js = ""
+            st_html = st_js = 0
+            ctype = ""
+            if page_url:
+                async with s.get(page_url) as r:
+                    st_html, html = r.status, await r.text()
+                async with s.get(page_url + "fishkit_panel.js") as r:
+                    st_js, js, ctype = r.status, await r.text(), r.headers.get("Content-Type", "")
+            local = (PLUGIN_SRC / "views" / "panel" / "fishkit_panel.js").read_text(encoding="utf-8")
+            check(st_html == 200 and '<script src="fishkit_panel.js"></script>' in html and "FishPanel.mount(" in html
+                  and "bridge-sdk.js" in html,
+                  "从 AstrBot 的面板地址拿 index.html：200，引着同目录的 fishkit_panel.js、调 FishPanel.mount，AstrBot 插上了桥",
+                  (st_html, page_url[-60:], html[:200]))
+            check(st_js == 200 and js == local and "javascript" in ctype,
+                  "同一个带 token 的地址拿 fishkit_panel.js（相对路径）：200、内容跟插件里的一模一样、按脚本发", (st_js, ctype, len(js), len(local)))
         await asyncio.sleep(1)
         got, _ = await ask(G1, WANG, "面板解除了吧")
         check(got, "面板解除以后没 @ 的话又接了")
@@ -668,6 +687,94 @@ async def main():
             check(ok_ids.get(ref1) == f"napcat:{G1}" and not ((d or {}).get("data") or {}).get("ids"),
                   "POST action op=reveal：ref 认得回原来的群；原号、编的 ref 一个都不认", (ok_ids == {ref1: f"napcat:{G1}"}, d))
 
+        # ═════════ E2 统一做法十一：面板改配置不重载、「这一阵」所有群安静 ═════════
+        print("\n[E2 面板改配置（set_conf：save_config，不重载插件）、「这一阵」所有群安静（真生效、撤销、重载后还在）]")
+        cfg_file = ROOT / "data" / "config" / f"{PNAME}_config.json"
+        n_boot = log_text().count("[群管说了算] v")
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"{base}/state", headers=hdr, params={"open": "1"}) as r:  # 打开面板：取一次群列表（内存里的缓存，重载就没了）
+                st0 = ((await r.json(content_type=None)) or {}).get("data") or {}
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "set_conf", "key": "judge_daily_max", "value": 77}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            dd = (d or {}).get("data") or {}
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("改好了：「拿不准时问模型：每天最多几次」100 → 77")
+                  and dd.get("undo") == {"op": "set_conf", "key": "judge_daily_max", "value": 100},
+                  "POST action op=set_conf：改好了（回执写原来是多少、带撤销）", str(d)[:300])
+            await asyncio.sleep(1.5 * SLOW)
+            try:
+                on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            except Exception as e:  # noqa: BLE001
+                on_disk = {"err": repr(e)}
+            check(on_disk.get("judge_daily_max") == 77, "配置文件 data/config/<插件名>_config.json 里是新值（AstrBot 自己的 save_config 写的）",
+                  {k: on_disk.get(k) for k in ("judge_daily_max", "err")})
+            async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/config", headers=hdr, params={"plugin_id": PNAME}) as r:
+                wd, wcode = await r.json(content_type=None), r.status
+            wcfg = ((wd or {}).get("data") or {}).get("config") or {}
+            check(wcode == 200 and wcfg.get("judge_daily_max") == 77,
+                  "WebUI 读本插件配置的接口（配置弹窗打开时读的就是它）拿到的也是新值", (wcode, str(wd)[:300]))
+            async with s.get(f"{base}/state", headers=hdr) as r:
+                st1 = ((await r.json(content_type=None)) or {}).get("data") or {}
+            check(log_text().count("[群管说了算] v") == n_boot
+                  and (st1.get("known") or {}).get("at") == (st0.get("known") or {}).get("at") and (st0.get("known") or {}).get("at"),
+                  "插件没重载：开机那一行没再出现，内存里的群列表缓存还是同一份（同一个实例）",
+                  (log_text().count("[群管说了算] v"), n_boot, (st0.get("known") or {}).get("at"), (st1.get("known") or {}).get("at")))
+            check("面板里改了配置「拿不准时问模型：每天最多几次」：100 → 77" in log_text(), "审计：日志里记了改了什么、原来是什么")
+            async with s.post(f"{base}/action", headers=hdr, json=dd.get("undo") or {}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            await asyncio.sleep(1.5 * SLOW)
+            on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            check((d or {}).get("status") == "ok" and on_disk.get("judge_daily_max") == 100, "撤销：改回 100（后面「问模型」那段按默认上限算）", on_disk.get("judge_daily_max"))
+
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "hold", "kind": "quiet", "scope": "*", "hours": 1}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            dd = (d or {}).get("data") or {}
+            rows = (dd.get("holds") or {}).get("rows") or []
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("好了：所有群安静，到 ") and rows and rows[0].get("where") == "所有群"
+                  and (dd.get("all") or {}).get("mode") == "quiet" and not leaks(panel[-1]),
+                  "POST action op=hold（所有群安静 1 小时）：设上了，「现在临时生效的」列出来", str(dd.get("msg"))[:200])
+        await asyncio.sleep(1)
+        got, req = await silent(G1, WANG, "所有群都安静了吗")
+        check(not got and not req, "所有群安静：7001（自己没设）没 @ 的话主动回复不接（连模型都没叫）", (got, req[-1:]))
+        got, req = await ask(G1, WANG, "那 @ 你呢", at_bot=True)
+        check(got and req and "这个群现在是「安静」" in req[-1], "所有群安静：@ 它照回（请求里写着现在是安静）", (got, (req or [""])[-1][-300:]))
+        got, _ = await ask(G1, WANG, "/说了算")
+        check(got and "现在：安静" in got[-1][1] and "面板（所有群）" in got[-1][1] and "临时 1 条：所有群安静" in got[-1][1] and not leaks(got[-1][1]),
+              "/说了算：现在是安静（面板（所有群）设的），第一行下面写着「临时 1 条」", got)
+        got, req = await ask(G1, OWNER, "可以说话了", at_bot=True)
+        check(got and req and "撤不掉" in req[-1], "群主「可以说话了」撤不掉所有群那层（面板按 AstrBot 管理员算；模型那一轮知道没撤成）", (req or [""])[-1][-300:])
+        n_boot = log_text().count("[群管说了算] v")
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/reload", headers=hdr) as r:
+                await r.text()
+            end = time.monotonic() + 20 * SLOW
+            while time.monotonic() < end and log_text().count("[群管说了算] v") <= n_boot:
+                await asyncio.sleep(0.3)
+            await asyncio.sleep(2 * SLOW)
+            async with s.get(f"{base}/state", headers=hdr) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            dd = (d or {}).get("data") or {}
+            check(log_text().count("[群管说了算] v") > n_boot and (dd.get("all") or {}).get("mode") == "quiet"
+                  and ((dd.get("holds") or {}).get("n") or 0) >= 1,
+                  "重载插件（跟配置弹窗点保存一样，新的实例读存档）以后：所有群那层还在", str(dd.get("all"))[:200])
+        await asyncio.sleep(1)
+        got, req = await silent(G1, WANG, "重载以后还安静吗")
+        check(not got and not req, "重载以后：没 @ 的话照样不接", (got, req[-1:]))
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{base}/action", headers=hdr, json={"op": "unhold", "id": "quiet|*"}) as r:
+                d = await r.json(content_type=None)
+            panel.append(json.dumps(d, ensure_ascii=False))
+            dd = (d or {}).get("data") or {}
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("撤销了：所有群安静") and not dd.get("all"),
+                  "POST action op=unhold：撤销了", str(dd.get("msg"))[:200])
+        await asyncio.sleep(1)
+        got, _ = await ask(G1, WANG, "撤销以后呢")
+        check(got, "撤销以后：没 @ 的话主动回复又接了")
+        check("所有群：面板设了「安静」" in log_text() and "所有群：面板撤销了「安静」" in log_text(), "设、撤都记了一行打码的日志（只有「所有群」）")
+
         # ═════════ G 规则拿不准时问模型 ═════════
         print("\n[G 规则拿不准时问模型（这个测试里打开了；默认关）]")
         n0 = len(judge_calls)
@@ -695,7 +802,7 @@ async def main():
                 d = await r.json(content_type=None)
             panel.append(json.dumps(d, ensure_ascii=False))
             it = next((x for x in ((d or {}).get("data") or {}).get("items") or [] if x.get("id") == "model.judge"), {})
-            check(it.get("status") == "warn" and "对话模型" in str(it.get("title")), "体检标黄：拿不准时问的是这个群的对话模型", it)
+            check(it.get("status") == "info" and "对话模型" in str(it.get("title")), "体检提示（十.1：没另选便宜模型不亮状态条）：拿不准时问的是这个群的对话模型", it)
 
         # ═════════ H 只重载本插件以后：叫名字恢复照样认 ═════════
         print("\n[H 只重载本插件以后（WebUI 保存本插件配置就会这样）：群主不 @、叫名字说「小鱼 可以说话了」照样恢复]")
@@ -766,7 +873,7 @@ async def main():
               (PD_BEFORE, plugin_data_names()))
         lines, badb = boot_doctor_ok(log_text())
         check(lines and not badb and any("体检（平台加载完）：" in ln for ln in lines),
-              f"开机日志只有问题行：开机、平台加载完那两次体检的 {len(lines)} 行都是【错误】/【警告】或者一行汇总", badb[:3] or lines[:3])
+              f"开机日志只有问题行：开机、平台加载完那两次体检的 {len(lines)} 行都是【要处理】/【建议】或者一行汇总", badb[:3] or lines[:3])
         check("[群管说了算] 处理这条消息出错" not in log_text() and "出错（这条照常）" not in log_text(), "插件自己没报过错", "")
         bad = real_tracebacks(log_text())
         check(not bad, "整个过程 AstrBot 日志里没有 Traceback（主动回复被拦时它自己打的 GeneratorExit 不算）", bad[:1] or "")
